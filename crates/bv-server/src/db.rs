@@ -9,37 +9,37 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Schema, exactly as specified.
+/// Schema, exactly as specified (including every `NOT NULL`).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS envelopes (
-  secret_id BLOB,
-  version INTEGER,
-  epoch INTEGER,
-  expires_at INTEGER,
-  bucket_size INTEGER,
-  envelope BLOB,
-  created_at INTEGER,
+  secret_id   BLOB NOT NULL,
+  version     INTEGER NOT NULL,
+  epoch       INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  bucket_size INTEGER NOT NULL,
+  envelope    BLOB NOT NULL,       -- canonical CBOR bytes of full signed Envelope
+  created_at  INTEGER NOT NULL,
   PRIMARY KEY (secret_id, version)
 );
 CREATE TABLE IF NOT EXISTS revocations (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
   cert_serial TEXT,
-  host_id TEXT,
-  reason TEXT NOT NULL,
-  revoked_by TEXT NOT NULL,
-  revoked_at INTEGER NOT NULL,
-  signature BLOB NOT NULL,
+  host_id     TEXT,
+  reason      TEXT NOT NULL,
+  revoked_by  TEXT NOT NULL,       -- admin cert fingerprint
+  revoked_at  INTEGER NOT NULL,
+  signature   BLOB NOT NULL,       -- admin Ed25519 sig over revocation record
   CHECK (cert_serial IS NOT NULL OR host_id IS NOT NULL)
 );
 CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  prev_hash BLOB NOT NULL,
-  entry_hash BLOB NOT NULL,
-  timestamp INTEGER,
-  actor TEXT,
-  action TEXT,   -- GET_SECRET | PUT_SECRET | REVOKE | ACCESS_DENIED
-  target_id TEXT,
-  status TEXT    -- OK | DENIED | NOT_FOUND | CONFLICT
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  prev_hash   BLOB NOT NULL,       -- 32 bytes (all zeros for genesis row id=1)
+  entry_hash  BLOB NOT NULL,       -- SHA-256(prev_hash || ts || actor || action || target_id || status)
+  timestamp   INTEGER NOT NULL,
+  actor       TEXT NOT NULL,       -- cert fingerprint or host CN
+  action      TEXT NOT NULL,       -- GET_SECRET | PUT_SECRET | REVOKE | ACCESS_DENIED
+  target_id   TEXT NOT NULL,       -- opaque hex secret_id or revoked subject
+  status      TEXT NOT NULL        -- OK | DENIED | NOT_FOUND | CONFLICT
 );
 ";
 
@@ -360,6 +360,107 @@ mod tests {
         assert!(more);
         assert_eq!(page.len(), 2);
         assert_eq!(page[0].id, 2);
+    }
+
+    /// (name, declared type, NOT NULL, primary-key position) per column, in declaration order.
+    fn columns(c: &Connection, table: &str) -> Vec<(String, String, bool, i64)> {
+        c.prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(5)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn schema_matches_the_specification() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("t.db")).unwrap();
+        let c = db.conn.lock().unwrap();
+        let want = |v: &[(&str, &str, bool, i64)]| -> Vec<(String, String, bool, i64)> {
+            v.iter()
+                .map(|(n, t, nn, pk)| ((*n).into(), (*t).into(), *nn, *pk))
+                .collect()
+        };
+        assert_eq!(
+            columns(&c, "envelopes"),
+            want(&[
+                ("secret_id", "BLOB", true, 1),
+                ("version", "INTEGER", true, 2),
+                ("epoch", "INTEGER", true, 0),
+                ("expires_at", "INTEGER", true, 0),
+                ("bucket_size", "INTEGER", true, 0),
+                ("envelope", "BLOB", true, 0),
+                ("created_at", "INTEGER", true, 0),
+            ])
+        );
+        assert_eq!(
+            columns(&c, "revocations"),
+            want(&[
+                ("id", "INTEGER", false, 1),
+                ("cert_serial", "TEXT", false, 0),
+                ("host_id", "TEXT", false, 0),
+                ("reason", "TEXT", true, 0),
+                ("revoked_by", "TEXT", true, 0),
+                ("revoked_at", "INTEGER", true, 0),
+                ("signature", "BLOB", true, 0),
+            ])
+        );
+        assert_eq!(
+            columns(&c, "audit_log"),
+            want(&[
+                ("id", "INTEGER", false, 1),
+                ("prev_hash", "BLOB", true, 0),
+                ("entry_hash", "BLOB", true, 0),
+                ("timestamp", "INTEGER", true, 0),
+                ("actor", "TEXT", true, 0),
+                ("action", "TEXT", true, 0),
+                ("target_id", "TEXT", true, 0),
+                ("status", "TEXT", true, 0),
+            ])
+        );
+        let sql: String = c
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'revocations'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("AUTOINCREMENT"), "{sql}");
+        // No explicit indexes: only the implicit primary-key one on envelopes.
+        let idx: i64 = c
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 0);
+        let pragma = |n: &str| -> String {
+            c.query_row(&format!("PRAGMA {n}"), [], |r| {
+                r.get::<_, rusqlite::types::Value>(0)
+            })
+            .map(|v| match v {
+                rusqlite::types::Value::Integer(i) => i.to_string(),
+                rusqlite::types::Value::Text(t) => t,
+                other => format!("{other:?}"),
+            })
+            .unwrap()
+        };
+        assert_eq!(pragma("journal_mode"), "wal");
+        assert_eq!(pragma("synchronous"), "2"); // FULL
+        assert_eq!(pragma("foreign_keys"), "1");
+        assert_eq!(pragma("busy_timeout"), "5000");
+        // NOT NULL is enforced, not just declared.
+        assert!(
+            c.execute(
+                "INSERT INTO envelopes (secret_id, version) VALUES (NULL, 1)",
+                []
+            )
+            .is_err()
+        );
     }
 
     #[test]
