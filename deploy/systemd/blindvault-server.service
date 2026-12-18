@@ -1,0 +1,64 @@
+# blindvault server. The server only stores ciphertext, but it is the availability and audit
+# anchor of the system, so it is sandboxed as tightly as systemd allows.
+#
+# Setup (once):
+#   useradd --system --no-create-home --shell /usr/sbin/nologin blindvault
+#   install -d -m 0750 -o root -g blindvault /etc/blindvault
+#   install -m 0600 -o blindvault -g blindvault server.key /etc/blindvault/server.key
+#   install -m 0644 server.pem ca.pem server.toml /etc/blindvault/
+# The database lives in /var/lib/blindvault (StateDirectory below).
+#
+# systemd-creds alternative (TPM-sealed key): replace the key file with
+#   LoadCredentialEncrypted=server.key:/etc/blindvault/server.key.cred
+# and set tls_key = "/run/credentials/blindvault-server.service/server.key" in server.toml.
+
+[Unit]
+Description=blindvault server (untrusted ciphertext store, mTLS)
+Documentation=https://github.com/realsystem/blindvault
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bv-server --config /etc/blindvault/server.toml
+Restart=on-failure
+RestartSec=5s
+User=blindvault
+Group=blindvault
+StateDirectory=blindvault
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+
+# --- sandbox ---
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Optional: only your LAN may reach (or be reached by) the server.
+#IPAddressDeny=any
+#IPAddressAllow=192.168.0.0/16 127.0.0.0/8
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,113 @@
+# Example: an application Pod that receives secrets from blindvault through a bv-agent sidecar.
+#
+#   - Secrets are rendered into an emptyDir with medium: Memory (tmpfs). They never touch the node's disk.
+#   - The init container runs `bv-agent --once` and fails until every secret is rendered, so the
+#     application never starts without them.
+#   - The sidecar keeps polling, so rotated secrets appear in place (atomic rename). The application
+#     must re-read the file (or be restarted) to pick up a new value.
+#   - All three containers run as the SAME uid (65532) so the 0400 files are readable by the app and
+#     by nobody else. Alternative: file_mode = 0o440 plus fsGroup.
+#   - Rollback protection (state_file) is on a PersistentVolumeClaim. With an emptyDir it would reset on
+#     every Pod restart and a malicious server could replay an old version.
+#
+# Where the agent's own credentials come from (the Tier-0 bootstrap): the host key bundle and mTLS
+# client key/cert are in the Secret `bv-agent-credentials`, delivered by Flux + SOPS/age. Everything
+# else (database passwords, API keys, ...) comes through blindvault.
+#
+# mlock: the agent decrypts in mlock()ed memory and REFUSES to decrypt if that fails. The container
+# needs a RLIMIT_MEMLOCK of at least 128 KiB (containerd's default is usually unlimited; check yours).
+#
+# A future External Secrets Operator webhook adapter could replace the sidecar for workloads that need
+# Kubernetes Secrets; it is not part of this repository yet.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bv-agent-config
+data:
+  agent.toml: |
+    server_url = "https://vault.lan:8443"
+    ca_cert = "/etc/blindvault/ca.pem"
+    client_cert = "/etc/blindvault/host.pem"
+    client_key = "/etc/blindvault/host.tls.key"
+    host_id = "REPLACE_WITH_64_HEX_HOST_ID"
+    host_privkey_path = "/etc/blindvault/host.key"
+    admin_pubkeys = ["REPLACE_WITH_ADMIN_ED25519_PUBKEY_HEX"]
+    output_dir = "/run/secrets"
+    require_tmpfs = true
+    state_file = "/var/lib/blindvault-agent/state"
+    poll_interval_secs = 300
+    jitter_secs = 60
+    [secrets]
+    "REPLACE_WITH_64_HEX_SECRET_ID" = "db-password"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bv-agent-state
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # the state PVC is ReadWriteOnce
+  selector:
+    matchLabels: { app: example-app }
+  template:
+    metadata:
+      labels: { app: example-app }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - name: secrets
+          emptyDir: { medium: Memory, sizeLimit: 2Mi }
+        - name: state
+          persistentVolumeClaim: { claimName: bv-agent-state }
+        - name: config
+          configMap: { name: bv-agent-config }
+        - name: credentials
+          secret:
+            secretName: bv-agent-credentials # ca.pem host.pem host.tls.key host.key
+            defaultMode: 0400
+      initContainers:
+        - name: bv-agent-init
+          image: registry.example.lan/blindvault-agent:0.1.0 # pin by digest
+          args: ["--once", "--config", "/config/agent.toml"]
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts: &agent-mounts
+            - { name: secrets, mountPath: /run/secrets }
+            - { name: state, mountPath: /var/lib/blindvault-agent }
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: credentials, mountPath: /etc/blindvault, readOnly: true }
+      containers:
+        - name: bv-agent
+          image: registry.example.lan/blindvault-agent:0.1.0 # pin by digest
+          args: ["--config", "/config/agent.toml"]
+          securityContext: *hardened
+          volumeMounts: *agent-mounts
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+        - name: app
+          image: registry.example.lan/example-app:1.0.0 # your application
+          securityContext: *hardened
+          env:
+            - { name: DB_PASSWORD_FILE, value: /run/secrets/db-password }
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }

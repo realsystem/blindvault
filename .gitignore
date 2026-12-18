@@ -1,0 +1,12 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+# Never commit key material or local configs
+*.key
+*.hostkey
+*.idsalt
+*.salt
+ca.key
+/local/
+.env

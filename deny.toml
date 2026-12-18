@@ -1,0 +1,49 @@
+# cargo-deny policy. Run: cargo deny check
+# CI runs this on every push and weekly; findings are for a human to triage (nothing auto-merges).
+
+[graph]
+all-features = false
+
+[advisories]
+# Known vulnerabilities and yanked crates fail the check. Unmaintained / unsound advisories are
+# reported; review them rather than silencing them. Every `ignore` needs a reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licences only (no copyleft is accepted for anything that ships in a binary).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+# Narrow, per-crate additions beyond the list above (both are permissive):
+exceptions = [
+    { allow = ["Unicode-3.0"], crate = "unicode-ident" }, # Unicode data tables
+    { allow = ["Zlib"], crate = "foldhash" },             # hashbrown's default hasher
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true   # path dependencies on our own crates
+highlight = "all"
+deny = [
+    # No OpenSSL / platform TLS / aws-lc: TLS is rustls with the ring provider.
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
+    { crate = "native-tls" },
+    { crate = "aws-lc-rs" },
+    { crate = "aws-lc-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,31 @@
+# bv-server configuration. EXAMPLE VALUES: replace every key, fingerprint and path.
+#
+# Run:  bv-server --config /etc/blindvault/server.toml
+
+# Where to listen. Put this behind your LAN firewall; there is no public-internet hardening.
+listen = "0.0.0.0:8443"
+
+# SQLite database (WAL). Holds only ciphertext and public metadata. Back up with
+# `sqlite3 blindvault.db ".backup backup.db"`, never by copying a live WAL database.
+db_path = "/var/lib/blindvault/blindvault.db"
+
+# Server certificate chain and key (key must be mode 0600 or 0400).
+tls_cert = "/etc/blindvault/server.pem"
+tls_key  = "/etc/blindvault/server.key"
+
+# CA that signs every client certificate (hosts and admins). Clients with a certificate
+# from any other CA cannot even complete the TLS handshake.
+client_ca = "/etc/blindvault/ca.pem"
+
+# SHA-256 fingerprints (hex, of the DER certificate) allowed to call /v1/admin/*.
+#   openssl x509 -in admin.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr A-F a-f
+admin_cert_fingerprints = ["abababababababababababababababababababababababababababababababab"]
+
+# Admin Ed25519 public keys that may sign envelopes and revocations (printed by `bv-admin init-admin`).
+admin_ed25519_pubkeys = ["e583263f03ef1eeb7dd3f314471c061a7665da898d28f7af9799f0d4a09a0ebe"]
+
+# Reject revoke requests whose timestamp is further than this from server time.
+revoke_max_skew_secs = 300
+
+# Connection cap (further connections are dropped).
+max_connections = 256

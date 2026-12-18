@@ -1,0 +1,69 @@
+# blindvault agent: renders secrets into /run/secrets (tmpfs) for other services on this host.
+#
+# Setup (once per host):
+#   groupadd --system blindvault-secrets
+#   useradd --system --no-create-home --shell /usr/sbin/nologin -g blindvault-secrets blindvault-agent
+#   install -d -m 0750 -o root -g blindvault-agent /etc/blindvault
+#   install -m 0600 -o blindvault-agent host.key host.tls.key /etc/blindvault/   # key bundle + mTLS key
+#   install -m 0644 host.pem ca.pem agent.toml /etc/blindvault/
+# agent.toml: output_dir = "/run/secrets", require_tmpfs = true, file_mode = 0o440,
+#             state_file = "/var/lib/blindvault-agent/state".
+# Consumers join the blindvault-secrets group (SupplementaryGroups=blindvault-secrets) and order
+# themselves After=blindvault-agent.service; see the README for cold-start ordering.
+
+[Unit]
+Description=blindvault agent (renders secrets to tmpfs)
+Documentation=https://github.com/realsystem/blindvault
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bv-agent --config /etc/blindvault/agent.toml
+Restart=always
+RestartSec=5s
+User=blindvault-agent
+Group=blindvault-secrets
+# /run/secrets is tmpfs (it lives under /run). Keep the rendered files across agent restarts.
+RuntimeDirectory=secrets
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+# Rollback-protection state must survive reboots: persistent storage, not /run.
+StateDirectory=blindvault-agent
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+# Secrets are decrypted in mlock()ed memory; without this the agent refuses to decrypt.
+LimitMEMLOCK=infinity
+
+# --- sandbox ---
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+#IPAddressDeny=any
+#IPAddressAllow=192.168.0.0/16 127.0.0.0/8
+
+[Install]
+WantedBy=multi-user.target

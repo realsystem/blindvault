@@ -1,0 +1,18 @@
+# Dependabot opens pull requests; a human reviews and merges them. Nothing auto-merges.
+# Cargo requirements are exact pins (see scripts/pin-versions.py), so every bump is a visible diff.
+# After merging a bump, run scripts/pin-versions.py and commit the result if CI asks.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      rustcrypto:
+        patterns: ["aead", "argon2", "chacha20poly1305", "ed25519-dalek", "x25519-dalek", "hkdf", "sha2", "ml-kem", "zeroize", "subtle"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule: { interval: weekly }

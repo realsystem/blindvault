@@ -1,0 +1,18 @@
+# bv-admin configuration. EXAMPLE VALUES: replace everything.
+#
+# Run:  bv-admin --config ~/.config/blindvault/admin.toml <command>
+
+server_url  = "https://vault.lan:8443"
+ca_cert     = "/home/me/.config/blindvault/ca.pem"
+client_cert = "/home/me/.config/blindvault/admin.pem"      # fingerprint must be in server.toml admin_cert_fingerprints
+client_key  = "/home/me/.config/blindvault/admin.tls.key"  # mode 0600/0400
+
+# Admin Ed25519 signing key (from `bv-admin init-admin`). Passphrase is prompted, or use --passphrase-file.
+admin_key = "/home/me/.config/blindvault/admin.key"
+
+# Salt that turns secret *names* into opaque ids (from `bv-admin init-admin`). Keep it private:
+# anyone with the salt can test guesses of secret names against the server's ids.
+id_salt_file = "/home/me/.config/blindvault/admin.key.idsalt"
+
+# Pinned admin public keys, used to verify envelopes in `get` and `rewrap`.
+admin_pubkeys = ["e583263f03ef1eeb7dd3f314471c061a7665da898d28f7af9799f0d4a09a0ebe"]

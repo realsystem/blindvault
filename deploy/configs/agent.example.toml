@@ -1,0 +1,38 @@
+# bv-agent configuration. EXAMPLE VALUES: replace everything.
+#
+# Run:  bv-agent --config /etc/blindvault/agent.toml        (daemon)
+#       bv-agent --config /etc/blindvault/agent.toml --once (init container: exit 0 only if all secrets are rendered)
+
+server_url = "https://vault.lan:8443"      # must be https://
+ca_cert     = "/etc/blindvault/ca.pem"      # CA that signed the server certificate (the only trust anchor)
+client_cert = "/etc/blindvault/host.pem"    # this host's mTLS certificate; its CN must equal host_id (hex)
+client_key  = "/etc/blindvault/host.tls.key" # mode 0600/0400
+
+# This host's identity: 64 hex characters (printed by `bv-admin host-keygen`) or a label that hashes to it.
+host_id = "5958a04b03df6351f1d8556596e8605979fd2c19f0e98bea5fa780f1eecc016f"
+host_privkey_path = "/etc/blindvault/host.key"   # blindvault key bundle, mode 0600/0400
+
+# Pinned admin signing keys. Envelopes not signed by one of these are never decrypted.
+admin_pubkeys = ["e583263f03ef1eeb7dd3f314471c061a7665da898d28f7af9799f0d4a09a0ebe"]
+
+# Where secrets are rendered. Must be a real directory (not a symlink) and not world-writable.
+output_dir    = "/run/secrets"
+require_tmpfs = true          # refuse to write unless output_dir is tmpfs/ramfs
+file_mode     = 0o400         # 0o400 (owner only) or 0o440 (owner + group)
+
+# Rollback protection: highest version ever rendered per secret. Keep this on PERSISTENT storage,
+# otherwise a reboot forgets it and a malicious server can replay an old version.
+state_file = "/var/lib/blindvault-agent/state"
+
+poll_interval_secs = 300      # seconds between polls
+jitter_secs        = 60       # plus up to this many random seconds
+backoff_base_secs  = 5        # first retry delay when the server is unreachable (doubles each failure)
+backoff_max_secs   = 900
+
+# Optional: also request this (nonexistent) id on every poll, at a random position, so the number of
+# real secrets this host holds is not visible from its request count. Shows up as NOT_FOUND in the audit log.
+# dummy_secret_id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+# secret id (64 lower-case hex) -> file name inside output_dir. Plain names only.
+[secrets]
+"1111111111111111111111111111111111111111111111111111111111111111" = "db-password"

@@ -1,0 +1,79 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+
+# Direct dependencies are declared once here. `scripts/pin-versions.py` rewrites
+# them to exact (`=x.y.z`) versions from Cargo.lock; Cargo.lock is committed and
+# CI builds with `--locked`.
+[workspace.dependencies]
+argon2 = "=0.6.0"
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "query"] }
+chacha20poly1305 = "=0.11.0"
+ciborium = "=0.2.2"
+clap = { version = "=4.6.10", features = ["derive"] }
+ed25519-dalek = "=3.0.0"
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
+hex = "=0.4.3"
+hkdf = "=0.13.0"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["http1", "client", "server"] }
+hyper-rustls = { version = "=0.27.11", default-features = false, features = ["http1", "ring"] }
+hyper-util = { version = "=0.1.22", features = ["tokio", "server", "http1", "client-legacy", "service"] }
+libc = "=0.2.191"
+ml-kem = { version = "=0.3.8", features = ["getrandom", "zeroize"] }
+nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+rpassword = "=7.5.5"
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "=1.16.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+sha2 = "=0.11.3"
+subtle = "=2.6.1"
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "io-util", "fs"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
+toml = "=1.2.3"
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "std", "ansi"] }
+x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "getrandom", "zeroize"] }
+x509-parser = "=0.18.1"
+zeroize = { version = "=1.9.2", features = ["derive"] }
+
+# Internal crates
+bv-admin = { path = "crates/bv-admin" }
+bv-agent = { path = "crates/bv-agent" }
+bv-crypto = { path = "crates/bv-crypto" }
+bv-mem = { path = "crates/bv-mem" }
+bv-proto = { path = "crates/bv-proto" }
+bv-server = { path = "crates/bv-server" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "allow"
+mem_forget = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 1

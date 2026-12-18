@@ -1,0 +1,77 @@
+name: ci
+
+# Builds, tests and audits only. Nothing here deploys: releases are built and rolled out by a human.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # weekly: new advisories show up even when the code did not change
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: rustfmt }
+      - run: cargo fmt --all --check
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/pin-versions.py --check
+      - run: cargo test --workspace --locked
+      - name: End-to-end smoke test with the real binaries
+        run: |
+          cargo build --workspace --locked
+          scripts/smoke.sh
+
+  # Known-vulnerability and licence/ban/source policy. Failures are for a human to triage.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with: { tool: "cargo-audit,cargo-deny" }
+      - run: cargo audit --deny warnings
+      - run: cargo deny check
+
+  musl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-unknown-linux-musl }
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: Swatinem/rust-cache@v2
+      - name: Static release build
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p bv-server -p bv-agent -p bv-admin
+      - name: Binaries must be static
+        run: |
+          for b in bv-server bv-agent bv-admin; do
+            f=target/x86_64-unknown-linux-musl/release/$b
+            file "$f" | grep -E "statically linked|static-pie linked"
+            ls -l "$f"
+          done

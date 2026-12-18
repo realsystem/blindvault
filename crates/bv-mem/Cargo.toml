@@ -1,0 +1,17 @@
+[package]
+name = "bv-mem"
+description = "Linux memory hardening (mlock, PR_SET_DUMPABLE=0). The ONLY blindvault crate allowed to use unsafe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+zeroize = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

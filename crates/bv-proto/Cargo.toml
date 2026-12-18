@@ -1,0 +1,45 @@
+[package]
+name = "bv-proto"
+description = "blindvault wire format: canonical CBOR types, API payloads, errors, and a reference mTLS client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Reference TLS 1.3 mTLS HTTP client used by bv-agent and bv-admin (not by bv-server).
+client = [
+    "tls",
+    "dep:tokio",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:hyper-rustls",
+    "dep:http-body-util",
+    "dep:rustls-pki-types",
+]
+# Shared rustls crypto provider (TLS 1.3 only); also used by bv-server.
+tls = ["dep:rustls"]
+
+[dependencies]
+ciborium = { workspace = true }
+getrandom = { workspace = true }
+hex = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+zeroize = { workspace = true }
+
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-rustls = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-pki-types = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
