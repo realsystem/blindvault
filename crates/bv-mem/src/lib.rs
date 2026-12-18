@@ -36,7 +36,20 @@ pub struct MemError {
 
 impl fmt::Display for MemError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} failed (errno {})", self.op, self.errno)
+        write!(
+            f,
+            "{} failed: {}",
+            self.op,
+            std::io::Error::from_raw_os_error(self.errno)
+        )?;
+        // EPERM and ENOMEM are how Linux reports an exhausted RLIMIT_MEMLOCK.
+        if self.op == "mlock" && (self.errno == libc::EPERM || self.errno == libc::ENOMEM) {
+            write!(
+                f,
+                "; RLIMIT_MEMLOCK is probably too low (systemd: LimitMEMLOCK=, docker: --ulimit memlock=)"
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -213,6 +226,24 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mlock_error_explains_the_rlimit() {
+        let e = MemError {
+            op: "mlock",
+            errno: libc::ENOMEM,
+        };
+        let m = e.to_string();
+        assert!(
+            m.contains("mlock failed") && m.contains("RLIMIT_MEMLOCK"),
+            "{m}"
+        );
+        let other = MemError {
+            op: "prctl",
+            errno: libc::EINVAL,
+        };
+        assert!(!other.to_string().contains("RLIMIT_MEMLOCK"));
+    }
 
     #[test]
     fn buffer_roundtrip_and_len() {
