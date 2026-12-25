@@ -26,7 +26,7 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["http1", "client", "server"] }
 hyper-rustls = { version = "=0.27.11", default-features = false, features = ["http1", "ring"] }
 hyper-util = { version = "=0.1.22", features = ["tokio", "server", "http1", "client-legacy", "service"] }
-libc = "=0.2.191"
+libc = "=0.2.192"
 ml-kem = { version = "=0.3.8", features = ["getrandom", "zeroize"] }
 nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
