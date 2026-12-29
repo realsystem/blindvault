@@ -3,7 +3,7 @@
 #
 # Setup (once):
 #   useradd --system --no-create-home --shell /usr/sbin/nologin blindvault
-#   install -d -m 0750 -o root -g blindvault /etc/blindvault
+#   install -d -m 0755 /etc/blindvault      # server.key inside is 0600
 #   install -m 0600 -o blindvault -g blindvault server.key /etc/blindvault/server.key
 #   install -m 0644 server.pem ca.pem server.toml /etc/blindvault/
 # The database lives in /var/lib/blindvault (StateDirectory below).

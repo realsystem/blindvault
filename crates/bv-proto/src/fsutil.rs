@@ -6,7 +6,7 @@
 use crate::error::{Error, Result};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -47,14 +47,17 @@ pub fn check_private(meta: &std::fs::Metadata, path: &Path) -> Result<()> {
 /// [`Error::Io`] or [`Error::InsecurePermissions`].
 pub fn read_private_file(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     let mut f = open_nofollow(path)?;
-    check_private(&f.metadata()?, path)?;
-    let mut buf = Zeroizing::new(Vec::new());
+    let meta = f.metadata()?;
+    check_private(&meta, path)?;
+    // Sized up front: a growing Vec would leave unzeroized copies of the key on the heap.
+    let cap = usize::try_from(meta.len()).unwrap_or(0).min(1 << 20) + 64;
+    let mut buf = Zeroizing::new(Vec::with_capacity(cap));
     f.read_to_end(&mut buf)?;
     Ok(buf)
 }
 
-/// Create a NEW file with `mode`, failing if it already exists (`O_EXCL`), without
-/// following symlinks. Data is `fsync`ed before returning.
+/// Create a NEW file with exactly `mode` (independent of the umask), failing if it already
+/// exists (`O_EXCL`), without following symlinks. Data is `fsync`ed before returning.
 ///
 /// # Errors
 /// [`Error::Io`] (including `AlreadyExists`).
@@ -65,19 +68,25 @@ pub fn write_new_private(path: &Path, data: &[u8], mode: u32) -> Result<()> {
         .mode(mode)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)?;
+    // `open` applies the umask; a 0440 file under UMask=0077 would silently become 0400.
+    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
     f.write_all(data)?;
     f.sync_all()?;
     Ok(())
 }
 
 /// Atomically replace `target` with `data`: write a fresh `0`-collision temp file in
-/// the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, `mode`), `fsync`, then `rename`.
+/// the same directory (`O_CREAT|O_EXCL|O_NOFOLLOW`, `mode`), `fsync`, `rename`, then
+/// `fsync` the directory so the rename itself survives a power loss.
 /// Readers see either the old file or the complete new one, never a partial write.
 ///
 /// # Errors
 /// [`Error::Io`]. On failure the temp file is removed.
 pub fn atomic_write(target: &Path, data: &[u8], mode: u32) -> Result<()> {
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
     let name = target
         .file_name()
         .ok_or_else(|| Error::Encoding("target has no file name".into()))?
@@ -93,13 +102,13 @@ pub fn atomic_write(target: &Path, data: &[u8], mode: u32) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
+    File::open(dir)?.sync_all()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn rejects_group_readable_and_symlink() {
@@ -136,5 +145,29 @@ mod tests {
         let p = d.path().join("n");
         write_new_private(&p, b"a", 0o600).unwrap();
         assert!(write_new_private(&p, b"b", 0o600).is_err());
+    }
+
+    /// The systemd units set `UMask=0077`; `file_mode = 0o440` must still give the group read
+    /// access. The umask is process-wide, so the check runs in a child process.
+    #[test]
+    fn mode_is_exact_regardless_of_umask() {
+        const CHILD: &str = "BV_TEST_UMASK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let d = tempfile::tempdir().unwrap();
+            let p = d.path().join("s");
+            atomic_write(&p, b"x", 0o440).unwrap();
+            assert_eq!(std::fs::metadata(&p).unwrap().mode() & 0o777, 0o440);
+            return;
+        }
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 077; exec \"$0\" --exact \"$1\""])
+            .arg(std::env::current_exe().unwrap())
+            .arg("fsutil::tests::mode_is_exact_regardless_of_umask")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "child ran no test: {text}");
     }
 }

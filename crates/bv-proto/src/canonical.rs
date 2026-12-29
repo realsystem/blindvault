@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use serde::{Serialize, de::DeserializeOwned};
+use zeroize::Zeroizing;
 
 /// Nesting limit for decoding untrusted CBOR.
 const RECURSION_LIMIT: usize = 16;
@@ -29,7 +30,11 @@ pub fn to_cbor<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>> {
 pub fn from_cbor<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let value: T = ciborium::de::from_reader_with_recursion_limit(bytes, RECURSION_LIMIT)
         .map_err(|e| Error::Encoding(e.to_string()))?;
-    if to_cbor(&value)? != bytes {
+    // Private key bundles pass through here too, so the comparison copy is wiped, and sized
+    // up front so that it never reallocates for canonical input.
+    let mut again = Zeroizing::new(Vec::with_capacity(bytes.len()));
+    ciborium::into_writer(&value, &mut *again).map_err(|e| Error::Encoding(e.to_string()))?;
+    if again.as_slice() != bytes {
         return Err(Error::NonCanonical);
     }
     Ok(value)

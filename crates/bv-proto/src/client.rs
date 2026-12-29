@@ -40,6 +40,19 @@ fn transport(msg: impl std::fmt::Display) -> Error {
     Error::Transport(msg.to_string())
 }
 
+/// Like [`transport`], including the causes. hyper's own message is only "client error
+/// (Connect)", which hides whether it was a refused connection or a rejected certificate.
+fn transport_chain(e: &dyn std::error::Error) -> Error {
+    let mut msg = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        msg.push_str(": ");
+        msg.push_str(&c.to_string());
+        cause = c.source();
+    }
+    Error::Transport(msg)
+}
+
 impl MtlsClient {
     /// Build a client.
     ///
@@ -99,7 +112,11 @@ impl MtlsClient {
             .body(Full::new(Bytes::from(body)))
             .map_err(transport)?;
         let fut = async {
-            let resp = self.inner.request(req).await.map_err(transport)?;
+            let resp = self
+                .inner
+                .request(req)
+                .await
+                .map_err(|e| transport_chain(&e))?;
             let status = resp.status().as_u16();
             let collected = Limited::new(resp.into_body(), MAX_RESPONSE)
                 .collect()

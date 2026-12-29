@@ -12,6 +12,8 @@ pub mod db;
 pub mod identity;
 
 use axum::body::Body;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use bv_proto::fsutil::read_private_file;
 use config::ServerConfig;
 use hyper::service::service_fn;
@@ -32,6 +34,10 @@ use tower::ServiceExt;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Whole request, including receiving the body: a stalled upload must not hold a connection slot.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Pause after a failed `accept` (e.g. out of file descriptors) instead of spinning.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// Build the TLS 1.3-only server config with mandatory-if-presented mTLS.
 ///
@@ -117,7 +123,14 @@ pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
                 _ = &mut rx => break,
                 accepted = listener.accept() => {
                     while conns.try_join_next().is_some() {}
-                    let Ok((tcp, _)) = accepted else { continue };
+                    let tcp = match accepted {
+                        Ok((tcp, _)) => tcp,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "accept failed");
+                            tokio::time::sleep(ACCEPT_BACKOFF).await;
+                            continue;
+                        }
+                    };
                     let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
                         continue; // over the connection limit: drop
                     };
@@ -138,8 +151,14 @@ pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
                             req.extensions_mut().insert(peer.clone());
                             let router = router.clone();
                             async move {
-                                let resp = router.oneshot(req.map(Body::new)).await;
-                                Ok::<_, Infallible>(resp.unwrap_or_else(|e| match e {}))
+                                let handled = router.oneshot(req.map(Body::new));
+                                Ok::<_, Infallible>(
+                                    match tokio::time::timeout(REQUEST_TIMEOUT, handled).await {
+                                        Ok(Ok(resp)) => resp,
+                                        Ok(Err(e)) => match e {},
+                                        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+                                    },
+                                )
                             }
                         });
                         let _ = hyper::server::conn::http1::Builder::new()

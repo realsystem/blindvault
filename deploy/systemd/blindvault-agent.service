@@ -3,7 +3,7 @@
 # Setup (once per host):
 #   groupadd --system blindvault-secrets
 #   useradd --system --no-create-home --shell /usr/sbin/nologin -g blindvault-secrets blindvault-agent
-#   install -d -m 0750 -o root -g blindvault-agent /etc/blindvault
+#   install -d -m 0755 /etc/blindvault      # keys inside are 0600; shared with bv-server if co-located
 #   install -m 0600 -o blindvault-agent host.key host.tls.key /etc/blindvault/   # key bundle + mTLS key
 #   install -m 0644 host.pem ca.pem agent.toml /etc/blindvault/
 # agent.toml: output_dir = "/run/secrets", require_tmpfs = true, file_mode = 0o440,
@@ -35,6 +35,9 @@ UMask=0077
 LimitCORE=0
 # Secrets are decrypted in mlock()ed memory; without this the agent refuses to decrypt.
 LimitMEMLOCK=infinity
+# Only the decryption buffer is mlock()ed. This also keeps the long-lived host key and the tmpfs
+# pages holding rendered secrets (charged to this unit) out of swap. Needs cgroup v2.
+MemorySwapMax=0
 
 # --- sandbox ---
 NoNewPrivileges=yes
