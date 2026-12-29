@@ -28,6 +28,7 @@ use bv_proto::{Envelope, hex32, now_unix};
 use config::AgentConfig;
 use ed25519_dalek::VerifyingKey;
 use state::State;
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
@@ -168,6 +169,10 @@ pub struct Agent {
     pinned: Vec<VerifyingKey>,
     state: State,
     secrets: Vec<([u8; 32], String, String)>, // (id, id_hex, file name)
+    /// Version this process itself wrote, per secret. The state file alone cannot prove that
+    /// the file on disk is current (a crash may fall between the two writes), so each secret
+    /// is rendered once per process start.
+    rendered: HashMap<[u8; 32], u64>,
 }
 
 impl fmt::Debug for Agent {
@@ -232,6 +237,7 @@ impl Agent {
             pinned,
             state,
             secrets,
+            rendered: HashMap::new(),
         })
     }
 
@@ -303,7 +309,7 @@ impl Agent {
             }
         }
         let target = self.cfg.output_dir.join(file);
-        if last.is_some_and(|(v, _)| v == env.header.version)
+        if self.rendered.get(id) == Some(&env.header.version)
             && std::fs::symlink_metadata(&target).is_ok()
         {
             return Outcome::Unchanged;
@@ -320,16 +326,19 @@ impl Agent {
             Ok(r) => r,
             Err(e) => return Outcome::Rejected(format!("decryption failed: {e}")),
         };
+        // State first: if rollback protection cannot be persisted, nothing is rendered.
+        if last != Some((env.header.version, env.header.epoch))
+            && let Err(e) = self
+                .state
+                .record(id_hex, env.header.version, env.header.epoch)
+        {
+            return Outcome::Rejected(format!("cannot save rollback state: {e}"));
+        }
         if let Err(e) = atomic_write(&target, &cap[range], self.cfg.file_mode) {
             return Outcome::Rejected(format!("cannot write {}: {e}", target.display()));
         }
-        drop(buf); // zeroize + munlock now, before touching the state file
-        if let Err(e) = self
-            .state
-            .record(id_hex, env.header.version, env.header.epoch)
-        {
-            return Outcome::Rejected(format!("secret written but state not saved: {e}"));
-        }
+        drop(buf); // zeroize + munlock
+        self.rendered.insert(*id, env.header.version);
         Outcome::Updated {
             version: env.header.version,
         }
@@ -355,7 +364,9 @@ impl Agent {
                 ceil / 2 + rand_up_to(ceil / 2)
             } else {
                 failures = 0;
-                self.cfg.poll_interval_secs + rand_up_to(self.cfg.jitter_secs)
+                self.cfg
+                    .poll_interval_secs
+                    .saturating_add(rand_up_to(self.cfg.jitter_secs))
             };
             tokio::select! {
                 () = tokio::time::sleep(Duration::from_secs(delay.max(1))) => {}

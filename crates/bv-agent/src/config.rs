@@ -64,8 +64,9 @@ pub struct AgentConfig {
     /// Cap on the retry delay.
     #[serde(default = "default_backoff_max")]
     pub backoff_max_secs: u64,
-    /// If set, each poll also requests this (nonexistent) id at a random position, so a
-    /// network observer cannot tell how many real secrets this host holds.
+    /// If set, each poll also requests this id at a random position and ignores the answer.
+    /// Point it at a real decoy secret addressed to this host: the empty 404 for a nonexistent
+    /// id is much smaller than an envelope, so a network observer could tell them apart.
     pub dummy_secret_id: Option<String>,
     /// Permissions of rendered files: `0o400` (default) or `0o440`.
     #[serde(default = "default_mode")]
@@ -121,7 +122,10 @@ impl AgentConfig {
         }
         let mut names = std::collections::HashSet::new();
         for (id, name) in &self.secrets {
-            if bv_proto::hex32(id).is_err() || id.bytes().any(|b| b.is_ascii_uppercase()) {
+            if id.len() != 64
+                || bv_proto::hex32(id).is_err()
+                || id.bytes().any(|b| b.is_ascii_uppercase())
+            {
                 return Err(format!(
                     "secret id {id:?} must be 64 lower-case hex characters"
                 ));

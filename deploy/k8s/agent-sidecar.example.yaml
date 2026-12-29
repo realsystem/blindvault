@@ -5,7 +5,12 @@
 #     application never starts without them.
 #   - The sidecar keeps polling, so rotated secrets appear in place (atomic rename). The application
 #     must re-read the file (or be restarted) to pick up a new value.
-#   - All three containers run as the SAME uid (65532) so the 0400 files are readable by the app and
+#   - The agent refuses key files that group or others can read, and refuses a world-writable output
+#     directory. Kubernetes mounts Secrets root-owned (readable by this uid only through fsGroup, i.e.
+#     mode 0440) and creates emptyDirs with mode 0777, so neither can be used directly. The `prepare`
+#     init container copies the credentials into a tmpfs as 0400 files owned by uid 65532 and creates
+#     a private output directory.
+#   - All containers run as the SAME uid (65532) so the 0400 files are readable by the app and
 #     by nobody else. Alternative: file_mode = 0o440 plus fsGroup.
 #   - Rollback protection (state_file) is on a PersistentVolumeClaim. With an emptyDir it would reset on
 #     every Pod restart and a malicious server could replay an old version.
@@ -33,7 +38,7 @@ data:
     host_id = "REPLACE_WITH_64_HEX_HOST_ID"
     host_privkey_path = "/etc/blindvault/host.key"
     admin_pubkeys = ["REPLACE_WITH_ADMIN_ED25519_PUBKEY_HEX"]
-    output_dir = "/run/secrets"
+    output_dir = "/run/blindvault/secrets" # subdirectory made by `prepare`; the app sees it as /run/secrets
     require_tmpfs = true
     state_file = "/var/lib/blindvault-agent/state"
     poll_interval_secs = 300
@@ -70,6 +75,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532 # lets `prepare` read the Secret and the agent write the state volume
         seccompProfile: { type: RuntimeDefault }
       volumes:
         - name: secrets
@@ -79,22 +85,38 @@ spec:
         - name: config
           configMap: { name: bv-agent-config }
         - name: credentials
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: credentials-source
           secret:
             secretName: bv-agent-credentials # ca.pem host.pem host.tls.key host.key
             defaultMode: 0400
       initContainers:
-        - name: bv-agent-init
-          image: registry.example.lan/blindvault-agent:0.1.0 # pin by digest
-          args: ["--once", "--config", "/config/agent.toml"]
+        - name: prepare
+          image: busybox:1.37 # pin by digest
+          command: ["sh", "-euc"]
+          args:
+            - |
+              umask 077
+              mkdir -p /secrets/secrets /credentials/etc
+              cp -f /source/* /credentials/etc/
+              chmod 0400 /credentials/etc/*
           securityContext: &hardened
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: credentials-source, mountPath: /source, readOnly: true }
+            - { name: credentials, mountPath: /credentials }
+            - { name: secrets, mountPath: /secrets }
+        - name: bv-agent-init
+          image: registry.example.lan/blindvault-agent:0.1.0 # pin by digest
+          args: ["--once", "--config", "/config/agent.toml"]
+          securityContext: *hardened
           volumeMounts: &agent-mounts
-            - { name: secrets, mountPath: /run/secrets }
+            - { name: secrets, mountPath: /run/blindvault }
             - { name: state, mountPath: /var/lib/blindvault-agent }
             - { name: config, mountPath: /config, readOnly: true }
-            - { name: credentials, mountPath: /etc/blindvault, readOnly: true }
+            - { name: credentials, mountPath: /etc/blindvault, subPath: etc, readOnly: true }
       containers:
         - name: bv-agent
           image: registry.example.lan/blindvault-agent:0.1.0 # pin by digest
@@ -110,4 +132,4 @@ spec:
           env:
             - { name: DB_PASSWORD_FILE, value: /run/secrets/db-password }
           volumeMounts:
-            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, subPath: secrets, readOnly: true }

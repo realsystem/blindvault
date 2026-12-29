@@ -8,8 +8,9 @@ use crate::config::Pinned;
 use crate::db::{self, Db, NewRevocation, PutOutcome};
 use crate::identity::{Peer, PeerIdentity};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{StatusCode, header};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Router};
@@ -20,7 +21,7 @@ use bv_proto::{
 };
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// In-memory copy of the revocation tables, consulted on every request.
 #[derive(Debug, Default)]
@@ -83,13 +84,29 @@ impl AppState {
 /// Build the router.
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/healthz", get(healthz))
         .route("/v1/secrets/{id}", get(get_secret))
         .route("/v1/admin/secrets/{id}", put(put_secret))
         .route("/v1/admin/revoke", post(revoke))
         .route("/v1/admin/audit", get(audit))
+        .route_layer(from_fn(require_certificate))
+        .route("/healthz", get(healthz)) // after route_layer: open to everyone
         .layer(DefaultBodyLimit::max(MAX_ENVELOPE_BYTES + 4096))
         .with_state(state)
+}
+
+/// Refuse peers without a client certificate before any handler or extractor runs. Handlers
+/// that take a body would otherwise wait for (and buffer) it on behalf of an anonymous peer.
+async fn require_certificate(req: Request, next: Next) -> Response {
+    match req.extensions().get::<Peer>() {
+        Some(Peer(Some(_))) => next.run(req).await,
+        _ => code(StatusCode::FORBIDDEN),
+    }
+}
+
+/// What the audit log records for a secret id taken from the URL: the canonical id, or a
+/// fixed word. Never raw input, which a hostile host could use to store junk in the log.
+fn audit_target(id_hex: &str) -> String {
+    hex32(id_hex).map_or_else(|_| "invalid-id".to_string(), hex::encode)
 }
 
 fn code(c: StatusCode) -> Response {
@@ -160,7 +177,7 @@ async fn get_secret(
     Extension(peer): Extension<Peer>,
     Path(id_hex): Path<String>,
 ) -> Response {
-    let target = id_hex.to_ascii_lowercase();
+    let target = audit_target(&id_hex);
     let who = match authenticate(&state, &peer, &target).await {
         Ok(w) => w,
         Err(r) => return r,
@@ -206,7 +223,7 @@ async fn put_secret(
     Path(id_hex): Path<String>,
     body: Bytes,
 ) -> Response {
-    let target = id_hex.to_ascii_lowercase();
+    let target = audit_target(&id_hex);
     let who = match authenticate_admin(&state, &peer, &target).await {
         Ok(w) => w,
         Err(r) => return r,
@@ -217,7 +234,12 @@ async fn put_secret(
     let Ok(env) = from_cbor::<Envelope>(&body) else {
         return code(StatusCode::BAD_REQUEST);
     };
-    if env.header.secret_id != path_id || env.header.version > i64::MAX as u64 {
+    // SQLite integers are signed; a larger value would be stored clamped and break the
+    // version/epoch ordering checks.
+    if env.header.secret_id != path_id
+        || env.header.version > i64::MAX as u64
+        || env.header.epoch > i64::MAX as u64
+    {
         return code(StatusCode::BAD_REQUEST);
     }
     if verify_envelope(&env, &state.pinned.admin_keys).is_err() {
@@ -286,19 +308,22 @@ async fn revoke(
         signature: signed.signature,
     };
     let actor = who.actor();
-    match state
+    let revoked = Arc::clone(&state.revoked);
+    let result = state
         .db
-        .run(move |c| db::insert_revocation(c, &rev, now, &actor))
-        .await
-    {
-        Ok(()) => {
-            // Persisted first; only then does the in-memory set change.
-            match state.revoked.write() {
-                Ok(mut set) => set.add(serial, host),
-                Err(_) => return internal("revocation lock poisoned"),
-            }
-            code(StatusCode::NO_CONTENT)
-        }
+        .run(move |c| {
+            db::insert_revocation(c, &rev, now, &actor)?;
+            // Persisted first, then applied, both in this closure: it runs to completion even
+            // if the client disconnects and this handler's future is dropped.
+            revoked
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .add(serial, host);
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(()) => code(StatusCode::NO_CONTENT),
         Err(e) => internal(&e),
     }
 }

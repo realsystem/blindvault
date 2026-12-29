@@ -29,8 +29,10 @@ jitter_secs        = 60       # plus up to this many random seconds
 backoff_base_secs  = 5        # first retry delay when the server is unreachable (doubles each failure)
 backoff_max_secs   = 900
 
-# Optional: also request this (nonexistent) id on every poll, at a random position, so the number of
-# real secrets this host holds is not visible from its request count. Shows up as NOT_FOUND in the audit log.
+# Optional: also request this id on every poll, at a random position, and ignore the answer, so the
+# number of real secrets this host holds is not visible from its request count. Use the id of a real
+# decoy secret addressed to this host (`bv-admin put` some random bytes): for a nonexistent id the
+# server answers with an empty 404, which a network observer can tell from an envelope by its size.
 # dummy_secret_id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 # secret id (64 lower-case hex) -> file name inside output_dir. Plain names only.

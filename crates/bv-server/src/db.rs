@@ -257,12 +257,15 @@ pub fn insert_revocation(
             rev.signature.as_slice()
         ],
     )?;
-    let target = rev
-        .cert_serial
-        .as_deref()
-        .map(|s| format!("serial:{s}"))
-        .or_else(|| rev.host_id.as_deref().map(|h| format!("host:{h}")))
-        .unwrap_or_default();
+    // A request may revoke both; the audit row must then name both.
+    let target = [
+        rev.cert_serial.as_deref().map(|s| format!("serial:{s}")),
+        rev.host_id.as_deref().map(|h| format!("host:{h}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
     append_audit(&tx, now, actor, "REVOKE", &target, "OK")?;
     tx.commit()
 }

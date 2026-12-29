@@ -67,7 +67,8 @@ pub fn parse_duration(text: &str) -> Result<u64, String> {
 /// # Errors
 /// I/O error or input larger than [`MAX_PLAINTEXT`].
 pub fn read_limited(r: impl Read) -> Result<Zeroizing<Vec<u8>>, String> {
-    let mut buf = Zeroizing::new(Vec::new());
+    // Sized up front: a growing Vec would leave unzeroized copies of the secret on the heap.
+    let mut buf = Zeroizing::new(Vec::with_capacity(MAX_PLAINTEXT + 64));
     r.take(MAX_PLAINTEXT as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(s)?;
@@ -92,6 +93,15 @@ pub fn read_plaintext(path: Option<&Path>) -> Result<Zeroizing<Vec<u8>>, String>
 
 // -------------------------------------------------------------------- keys
 
+/// Fail before creating anything if any output exists, so a collision on the second file does
+/// not leave a stray private key behind. (`O_EXCL` still guards the actual writes.)
+fn refuse_existing(paths: &[&Path]) -> Result<(), String> {
+    match paths.iter().find(|p| p.symlink_metadata().is_ok()) {
+        Some(p) => Err(format!("{} already exists", p.display())),
+        None => Ok(()),
+    }
+}
+
 /// Result of [`init_admin`].
 #[derive(Debug)]
 pub struct InitOut {
@@ -111,6 +121,7 @@ pub fn init_admin(
     passphrase: Option<&[u8]>,
     cost: KdfCost,
 ) -> Result<InitOut, String> {
+    refuse_existing(&[out, salt_out])?;
     let signer = AdminSigner::generate().map_err(s)?;
     let bytes = encode_admin_key(&signer, passphrase, cost).map_err(s)?;
     write_new_private(out, &bytes, 0o600).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -156,6 +167,7 @@ pub struct HostKeygenOut {
 /// # Errors
 /// Refuses to overwrite existing files.
 pub fn host_keygen(host_id: &str, out: &Path, pub_out: &Path) -> Result<HostKeygenOut, String> {
+    refuse_existing(&[out, pub_out])?;
     let id = parse_host_id(host_id);
     let pair = HostKeyPair::generate(id).map_err(s)?;
     let private = pair.to_private_bytes().map_err(s)?;
@@ -328,6 +340,9 @@ pub async fn rewrap(
     if &env.header.secret_id != id {
         return Err("server returned a different secret than requested".into());
     }
+    // The new version keeps the old expiry, so every agent would refuse it.
+    check_not_expired(&env.header, now_unix())
+        .map_err(|e| format!("{e}; upload a new value with `put` instead"))?;
     let plaintext = open_to_vec(verified, host).map_err(s)?;
 
     let mut ids: Vec<[u8; 32]> = env.recipient_slots.iter().map(|x| x.host_id).collect();
@@ -422,7 +437,7 @@ pub async fn revoke(
 /// Outcome of a successful [`verify_audit`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct AuditReport {
-    /// Entries newly verified in this run.
+    /// Entries added since the checkpoint (every entry when there was none).
     pub checked: u64,
     /// Id of the newest entry.
     pub last_id: u64,
@@ -449,10 +464,10 @@ fn read_checkpoint(path: &Path) -> Result<Option<(u64, [u8; 32])>, String> {
 
 /// Download the audit log and verify its hash chain.
 ///
-/// Without a checkpoint the chain is verified from genesis, which catches modified,
-/// deleted and reordered rows but **not** truncation of the newest rows or a complete
-/// consistent rewrite. With a checkpoint (`last_id head`, written after each successful run)
-/// the previous head must still be present and unchanged, which also catches those.
+/// The whole chain is always verified from genesis, which catches modified, deleted and
+/// reordered rows but **not** truncation of the newest rows or a complete consistent rewrite.
+/// With a checkpoint (`last_id head`, written after each successful run) the entry it names
+/// must also still exist with the same hash, which catches those two as well.
 ///
 /// # Errors
 /// Transport errors or any chain violation.
@@ -461,40 +476,40 @@ pub async fn verify_audit(
     checkpoint: Option<&Path>,
 ) -> Result<AuditReport, String> {
     let cp = checkpoint.map(read_checkpoint).transpose()?.flatten();
-    let mut after = cp.map_or(0, |(id, _)| id.saturating_sub(1));
-    let mut all = Vec::new();
+    let (mut last_id, mut head) = (0u64, [0u8; 32]);
+    // Page by page, so memory use does not grow with the log. `verify_chain` insists on
+    // consecutive ids, so a server cannot make this loop over the same page.
     loop {
         let resp = client
-            .get(&format!("/v1/admin/audit?after_id={after}&limit=500"))
+            .get(&format!("/v1/admin/audit?after_id={last_id}&limit=500"))
             .await
             .map_err(s)?;
         if resp.status != 200 {
             return Err(format!("audit request failed with status {}", resp.status));
         }
         let page: AuditPage = from_cbor(&resp.body).map_err(s)?;
-        let Some(last) = page.entries.last() else {
+        if page.entries.is_empty() {
             break;
-        };
-        after = last.id;
-        all.extend(page.entries);
+        }
+        // Compare the anchor before the links after it, for the more specific message.
+        if let Some((id, want)) = cp
+            && page
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.entry_hash != want)
+        {
+            return Err("checkpoint entry was altered (log rewritten?)".into());
+        }
+        (head, last_id) = verify_chain(&page.entries, last_id + 1, head)
+            .map_err(|e| format!("audit chain broken: {e}"))?;
         if !page.has_more {
             break;
         }
     }
-    let (start_id, start_prev, body) = match cp {
-        None => (1, [0u8; 32], &all[..]),
-        Some((id, head)) => {
-            let first = all
-                .first()
-                .ok_or("audit log is shorter than the checkpoint (truncated?)")?;
-            if first.id != id || first.entry_hash != head {
-                return Err("checkpoint entry is missing or was altered (log rewritten?)".into());
-            }
-            (id + 1, head, &all[1..])
-        }
-    };
-    let (head, last_id) =
-        verify_chain(body, start_id, start_prev).map_err(|e| format!("audit chain broken: {e}"))?;
+    let cp_id = cp.map_or(0, |(id, _)| id);
+    if last_id < cp_id {
+        return Err("audit log is shorter than the checkpoint (truncated?)".into());
+    }
     if let Some(path) = checkpoint {
         atomic_write(
             path,
@@ -504,7 +519,7 @@ pub async fn verify_audit(
         .map_err(s)?;
     }
     Ok(AuditReport {
-        checked: body.len() as u64,
+        checked: last_id - cp_id,
         last_id,
         head,
         anchored: cp.is_some(),

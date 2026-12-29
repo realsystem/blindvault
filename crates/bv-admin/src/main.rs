@@ -366,8 +366,8 @@ async fn run(cli: Cli) -> Result<(), String> {
             let c = client(&cfg, server.as_deref(), None, None)?;
             let r = verify_audit(&c, checkpoint.as_deref()).await?;
             println!(
-                "audit chain OK: {} new entries verified, newest id {}",
-                r.checked, r.last_id
+                "audit chain OK: {} entries verified, {} new",
+                r.last_id, r.checked
             );
             if !r.anchored {
                 eprintln!(

@@ -6,7 +6,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use bv_proto::canonical::{from_cbor, to_cbor};
 use bv_proto::{Error, NONCE_LEN, Result, TAG_LEN, bytes};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const FORMAT: u8 = 1;
 const AAD: &[u8] = b"bv-admin-key-v1";
@@ -50,6 +50,13 @@ struct AdminKeyFile {
     nonce: [u8; NONCE_LEN],
     #[serde(with = "bytes::vec")]
     data: Vec<u8>,
+}
+
+impl Drop for AdminKeyFile {
+    /// Without a passphrase `data` is the raw signing seed.
+    fn drop(&mut self) {
+        self.data.zeroize();
+    }
 }
 
 fn derive_key(pass: &[u8], p: &KdfParams) -> Result<Zeroizing<[u8; 32]>> {

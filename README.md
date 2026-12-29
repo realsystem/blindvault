@@ -117,10 +117,10 @@ blindvault does **not** try to hide that you use it. It reduces what the server 
 - **Opaque ids.** `secret_id = SHA-256("bv-id-v1" ‖ u32le(len name) ‖ name ‖ salt)`. Without the (private) salt, ids don't reveal names, and the server cannot brute-force them.
 - **Fixed buckets.** Every envelope body is 4, 16 or 64 KiB, so size reveals only a coarse class.
 - **Jittered polling.** Poll interval plus random jitter, so hosts don't fire in lockstep.
-- **Dummy fetches** (optional `dummy_secret_id`). One extra request per poll, at a random position, so request count does not reveal how many secrets a host holds.
+- **Dummy fetches** (optional `dummy_secret_id`). One extra request per poll, at a random position, so request count does not reveal how many secrets a host holds. Point it at a real decoy secret addressed to the host: a nonexistent id gets an empty 404, which a network observer can tell from an envelope by its size.
 
 What the server **still sees**: which host (certificate) asks for which opaque id and when; the recipient `host_id`s on each
-envelope; version/epoch/expiry; the approximate size class. Dummy fetches appear as `NOT_FOUND` in the audit log.
+envelope; version/epoch/expiry; the approximate size class. Dummy fetches are audited like any other request.
 
 ## Quick start
 
@@ -199,7 +199,16 @@ host cannot publish.
 2. **Tier 0.** The node decrypts its SOPS files with the age key. k3s/Flux and the systemd units receive their bootstrap credentials.
 3. **`bv-server`.** It needs only its TLS key, config and database. Run it **outside** any workload that itself needs blindvault to boot (a systemd service on a host, not a Pod that waits on its own secrets).
 4. **`bv-agent`** on each host. `/run/secrets` is tmpfs and is empty after a reboot **by design**; agents retry with jittered exponential backoff until the server is reachable.
-5. **Consumers** (databases, apps). Order them `After=blindvault-agent.service`, add `ConditionPathExists=/run/secrets/<file>` plus `Restart=on-failure`, or use `bv-agent --once` as an init container in Kubernetes.
+5. **Consumers** (databases, apps). Order them `After=blindvault-agent.service` and make them wait for the file, because the agent unit counts as started before it has rendered anything:
+   ```ini
+   [Unit]
+   StartLimitIntervalSec=0
+   [Service]
+   ExecStartPre=/usr/bin/test -s /run/secrets/<file>
+   Restart=on-failure
+   RestartSec=5s
+   ```
+   (Not `ConditionPathExists=`: a failed condition *skips* the unit without a retry.) Or use `bv-agent --once` as an init container in Kubernetes.
 
 **Trade-off to accept:** after a *full* power loss, nothing that needs a blindvault secret starts until the server is up.
 If the server host is lost, recover from Tier 0 plus the break-glass vault (see drill 5).
@@ -227,7 +236,7 @@ Run these once after installation, and again after major changes. Use a test sec
 
 ### Audit log
 
-Each entry hashes `prev_hash` (genesis = 32 zero bytes) with its own fields. `verify-audit` re-computes the chain.
+Each entry hashes `prev_hash` (genesis = 32 zero bytes) with its own fields. `verify-audit` always re-computes the whole chain from the first row, with or without a checkpoint.
 Without a checkpoint it detects modified, deleted and reordered rows. It cannot detect truncation of the newest rows
 or a complete, internally consistent rewrite; **with `--checkpoint FILE`** (stored off the server) it detects both. Failed requests from
 *authenticated* callers are audited; unauthenticated connections are not (they must not be able to grow the log).
@@ -240,6 +249,7 @@ roll the server back; agents refuse the rollback, but affected hosts then show `
 ### Agent behaviour worth knowing
 
 - Files are written `O_CREAT|O_EXCL|O_NOFOLLOW`, mode `0400` (or `0440`), `fsync`ed, then renamed over the target: readers never see a partial file.
+- The rollback state is saved **before** the file is written; if it cannot be saved, nothing is rendered. Every secret is re-rendered once after an agent restart.
 - The agent refuses to start unless `output_dir` is a real directory, not world-writable, and (default) on tmpfs/ramfs.
 - It refuses to decrypt if it cannot `mlock` its buffer (fail closed). Containers need a sufficient `RLIMIT_MEMLOCK`.
 - `expires_at` stops *delivery* of an expired envelope; it does **not** wipe a file that was rendered earlier.
@@ -258,10 +268,12 @@ Read this before relying on blindvault.
 - **TLS uses the `ring` provider**, which contains C and assembly: the stack is not "pure Rust". `aws-lc-rs` was rejected (worse for musl, and a C dependency as well). `rusqlite` bundles SQLite (C). rustls' `ring` provider has **no post-quantum TLS key exchange**, so the *channel* is classical (X25519/P-256). Secret confidentiality does not depend on it: payload keys are wrapped with the hybrid X25519 + ML-KEM-768 scheme end to end.
 - **`ml-kem` describes itself as not independently audited.** The hybrid combiner follows the specification exactly (`ss_ecdh ‖ ss_pq`); it does not additionally bind the ephemeral public key or KEM ciphertext into the HKDF input. Treat the PQ layer as defence in depth, not a proven property.
 - **Small deliberate deviations from the written spec:** audit-hash and `secret_id` inputs are *length-prefixed and domain-separated* (the literal concatenation is ambiguous); `rewrap` needs a recipient identity (the server cannot decrypt); extra conveniences were added (`bv-admin secret-id`, `--passphrase-file`, `verify-audit --checkpoint/--server`, `get --out/--allow-tty`, `bv-agent --once`, backoff and `file_mode` settings).
-- **Memory protection is best-effort.** Only the decryption buffer is `mlock`ed (and zeroized on drop); the 32-byte DEK is zeroized but not locked. `mlock` calls do not nest, so another lock on the same page can release it early (see `bv-mem`). Swap and hibernation images are outside blindvault's control: encrypt swap or disable it.
+- **Memory protection is best-effort.** Only the decryption buffer is `mlock`ed (and zeroized on drop); the 32-byte DEK and the long-lived host private key are zeroized but not locked. The systemd unit therefore sets `MemorySwapMax=0`; elsewhere (Kubernetes, manual runs) both the key and tmpfs contents can be swapped. `mlock` calls do not nest, so another lock on the same page can release it early (see `bv-mem`). Swap and hibernation images are outside blindvault's control: encrypt swap or disable it.
 - **Removing a recipient is not revocation of knowledge.** Old envelopes and plaintext already seen stay compromised. Rotate underlying secrets.
 - **No forward secrecy for stored envelopes:** a host key stolen later decrypts old envelopes it was a recipient of (that is why the hybrid KEM matters for "harvest now, decrypt later").
 - **Availability is the price of a blind, tmpfs-only design:** see cold start above.
+- **`rewrap` trusts the server for "latest".** The admin tool keeps no version history, so a malicious server could offer it an older signed version to re-encrypt. Check that the printed version is the one you expect. Agents that already saw a newer version still refuse the result.
+- **Connection slots are finite.** Anonymous peers are refused before their request body is read and stalled requests are cut off, but someone on the network can still occupy `max_connections` with TLS handshakes. Firewall the port.
 - **Authenticated hosts can append audit rows** (every poll is one row, fsync'd). Fine at homelab scale; not hardened against a malicious but authenticated host.
 - Revocation is checked **per request**, not at handshake; a revoked client can still complete a TLS handshake.
 - Linux and macOS only (Unix permissions semantics); `mlock`/core-dump hardening is only effective on Linux.
