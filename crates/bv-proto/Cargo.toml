@@ -20,7 +20,7 @@ client = [
     "dep:rustls-pki-types",
 ]
 # Shared rustls crypto provider (TLS 1.3 only); also used by bv-server.
-tls = ["dep:rustls"]
+tls = ["dep:rustls", "dep:x509-parser"]
 
 [dependencies]
 ciborium = { workspace = true }
@@ -37,6 +37,7 @@ hyper-util = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-pki-types = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+x509-parser = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

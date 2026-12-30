@@ -23,6 +23,7 @@ use bv_crypto::{
 use bv_mem::LockedBuffer;
 use bv_proto::canonical::from_cbor;
 use bv_proto::client::MtlsClient;
+use bv_proto::expiry::CertExpiry;
 use bv_proto::fsutil::atomic_write;
 use bv_proto::{Envelope, hex32, now_unix};
 use config::AgentConfig;
@@ -77,24 +78,41 @@ impl TickReport {
             .all(|(_, o)| matches!(o, Outcome::Updated { .. } | Outcome::Unchanged))
     }
 
-    fn log(&self) {
+    fn log(&self, output_dir: &Path) {
         for (file, o) in &self.results {
+            let note = file_note(output_dir, file);
             match o {
                 Outcome::Updated { version } => tracing::info!(file, version, "secret updated"),
                 Outcome::Unchanged => tracing::debug!(file, "secret unchanged"),
                 Outcome::Unavailable(c) => {
-                    tracing::warn!(file, status = c, "server has no secret for this host")
+                    tracing::warn!(
+                        file,
+                        status = c,
+                        "server has no secret for this host; {note}"
+                    )
                 }
                 Outcome::Unreachable(e) => {
-                    tracing::warn!(file, error = %e, "server unreachable; keeping existing file")
+                    tracing::warn!(file, error = %e, "server unreachable; {note}")
                 }
                 Outcome::Rejected(e) => {
-                    tracing::error!(file, error = %e, "response rejected; keeping existing file")
+                    tracing::error!(file, error = %e, "response rejected; {note}")
                 }
             }
         }
     }
 }
+
+/// What a failed fetch means for consumers: after a reboot there is no earlier file to keep.
+fn file_note(output_dir: &Path, file: &str) -> &'static str {
+    if std::fs::symlink_metadata(output_dir.join(file)).is_ok() {
+        "keeping existing file"
+    } else {
+        "no file has been rendered yet"
+    }
+}
+
+/// How often expiring certificates are reported.
+const EXPIRY_CHECK_SECS: u64 = 86_400;
 
 /// Is `p` on tmpfs or ramfs?
 #[cfg(target_os = "linux")]
@@ -165,6 +183,7 @@ fn rand_up_to(max: u64) -> u64 {
 pub struct Agent {
     cfg: AgentConfig,
     client: MtlsClient,
+    certs: [CertExpiry; 2],
     keys: HostKeyPair,
     pinned: Vec<VerifyingKey>,
     state: State,
@@ -218,6 +237,10 @@ impl Agent {
             &cfg.client_key,
         )
         .map_err(|e| e.to_string())?;
+        let certs = [
+            CertExpiry::load("client_cert", &cfg.client_cert).map_err(|e| e.to_string())?,
+            CertExpiry::load("ca_cert", &cfg.ca_cert).map_err(|e| e.to_string())?,
+        ];
         let state = State::load(&cfg.state_file)?;
         let secrets = cfg
             .secrets
@@ -233,12 +256,20 @@ impl Agent {
         Ok(Self {
             cfg,
             client,
+            certs,
             keys,
             pinned,
             state,
             secrets,
             rendered: HashMap::new(),
         })
+    }
+
+    /// Log a warning for each certificate that has expired or soon will.
+    pub fn warn_expiring(&self) {
+        for w in self.certs.iter().filter_map(|c| c.warning(now_unix())) {
+            tracing::warn!("{w}");
+        }
     }
 
     /// Fetch every configured secret once (plus the optional dummy request), in random order.
@@ -348,12 +379,18 @@ impl Agent {
     pub async fn run(mut self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         let mut failures: u32 = 0;
+        let mut expiry_checked: Option<u64> = None;
         loop {
+            let now = now_unix();
+            if expiry_checked.is_none_or(|t| now.abs_diff(t) >= EXPIRY_CHECK_SECS) {
+                self.warn_expiring();
+                expiry_checked = Some(now);
+            }
             let report = tokio::select! {
                 r = self.poll_once() => r,
                 () = &mut shutdown => { tracing::info!("shutting down"); return; }
             };
-            report.log();
+            report.log(&self.cfg.output_dir);
             let delay = if report.unreachable() {
                 failures = failures.saturating_add(1);
                 let ceil = backoff_ceiling(
@@ -397,6 +434,14 @@ mod tests {
         if Path::new("/dev/shm").is_dir() {
             assert!(is_memory_fs(Path::new("/dev/shm")).unwrap());
         }
+    }
+
+    #[test]
+    fn file_note_tells_a_kept_file_from_a_missing_one() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(file_note(d.path(), "s"), "no file has been rendered yet");
+        std::fs::write(d.path().join("s"), b"x").unwrap();
+        assert_eq!(file_note(d.path(), "s"), "keeping existing file");
     }
 
     #[test]

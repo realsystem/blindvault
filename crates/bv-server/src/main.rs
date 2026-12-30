@@ -3,6 +3,7 @@
 
 use bv_server::config::ServerConfig;
 use clap::Parser;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -17,7 +18,12 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    tracing_subscriber::fmt().with_target(false).init();
+    // Colour only for a person at a terminal, never in the journal.
+    let ansi = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_ansi(ansi)
+        .init();
     let args = Args::parse();
     if let Err(e) = bv_mem::disable_core_dumps() {
         tracing::warn!("could not disable core dumps: {e}");

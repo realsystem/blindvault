@@ -14,7 +14,9 @@ pub mod identity;
 use axum::body::Body;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use bv_proto::expiry::CertExpiry;
 use bv_proto::fsutil::read_private_file;
+use bv_proto::now_unix;
 use config::ServerConfig;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -24,8 +26,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::server::WebPkiClientVerifier;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
@@ -38,6 +41,58 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pause after a failed `accept` (e.g. out of file descriptors) instead of spinning.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+/// How often certificate expiry and free disk space are checked.
+const HEALTH_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+/// Warn when the database filesystem has less than this left.
+const LOW_DISK_BYTES: u64 = 512 * 1024 * 1024;
+/// At most one "connection rejected" line per this period, so a scanner cannot flood the log.
+const REJECT_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Rate limiter for messages that an unauthenticated peer can trigger.
+#[derive(Debug, Default)]
+struct RejectLog(Mutex<(Option<Instant>, u64)>);
+
+impl RejectLog {
+    /// `Some(n)` if a line may be logged now, `n` being how many were suppressed before it.
+    fn admit(&self, now: Instant) -> Option<u64> {
+        let mut s = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if s.0
+            .is_some_and(|last| now.duration_since(last) < REJECT_LOG_INTERVAL)
+        {
+            s.1 += 1;
+            return None;
+        }
+        s.0 = Some(now);
+        Some(std::mem::take(&mut s.1))
+    }
+
+    fn warn(&self, peer: SocketAddr, reason: &str) {
+        if let Some(suppressed) = self.admit(Instant::now()) {
+            tracing::warn!(%peer, reason, suppressed, "connection rejected");
+        }
+    }
+}
+
+/// Warn about problems that would otherwise surface as an outage.
+fn health_check(certs: &[CertExpiry], db_path: &Path) {
+    for w in certs.iter().filter_map(|c| c.warning(now_unix())) {
+        tracing::warn!("{w}");
+    }
+    match nix::sys::statvfs::statvfs(db_path) {
+        Ok(s) => {
+            // The field types are narrower on macOS.
+            #[allow(clippy::unnecessary_cast)]
+            let free = (s.blocks_available() as u64).saturating_mul(s.fragment_size() as u64);
+            if free < LOW_DISK_BYTES {
+                tracing::warn!(
+                    free_mib = free / (1024 * 1024),
+                    "database disk is almost full; when it is, secrets can no longer be fetched (every read is audited first)"
+                );
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "cannot check free disk space"),
+    }
+}
 
 /// Build the TLS 1.3-only server config with mandatory-if-presented mTLS.
 ///
@@ -105,6 +160,10 @@ impl RunningServer {
 pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
     let pinned = cfg.pinned()?;
     let acceptor = TlsAcceptor::from(Arc::new(tls_config(&cfg)?));
+    let certs = [
+        CertExpiry::load("tls_cert", &cfg.tls_cert).map_err(|e| e.to_string())?,
+        CertExpiry::load("client_ca", &cfg.client_ca).map_err(|e| e.to_string())?,
+    ];
     let db = db::Db::open(&cfg.db_path)?;
     let state = app::AppState::new(db, pinned, cfg.revoke_max_skew_secs).await?;
     let router = app::router(state);
@@ -118,13 +177,16 @@ pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
 
     let join = tokio::spawn(async move {
         let mut conns = JoinSet::new();
+        let mut health = tokio::time::interval(HEALTH_INTERVAL); // the first tick is immediate
+        let rejects = Arc::new(RejectLog::default());
         loop {
             tokio::select! {
                 _ = &mut rx => break,
+                _ = health.tick() => health_check(&certs, &cfg.db_path),
                 accepted = listener.accept() => {
                     while conns.try_join_next().is_some() {}
-                    let tcp = match accepted {
-                        Ok((tcp, _)) => tcp,
+                    let (tcp, addr) = match accepted {
+                        Ok(x) => x,
                         Err(e) => {
                             tracing::warn!(error = %e, "accept failed");
                             tokio::time::sleep(ACCEPT_BACKOFF).await;
@@ -132,13 +194,17 @@ pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
                         }
                     };
                     let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
-                        continue; // over the connection limit: drop
+                        rejects.warn(addr, "max_connections reached");
+                        continue;
                     };
                     let (acceptor, router) = (acceptor.clone(), router.clone());
+                    let rejects = Arc::clone(&rejects);
                     conns.spawn(async move {
                         let _permit = permit;
-                        let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await else {
-                            return;
+                        let tls = match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await {
+                            Ok(Ok(tls)) => tls,
+                            Ok(Err(e)) => return rejects.warn(addr, &format!("TLS handshake failed: {e}")),
+                            Err(_) => return rejects.warn(addr, "TLS handshake timed out"),
                         };
                         let ident = tls
                             .get_ref()
@@ -179,4 +245,19 @@ pub async fn start(cfg: ServerConfig) -> Result<RunningServer, String> {
         shutdown: Some(tx),
         join,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_log_is_rate_limited_and_counts_what_it_hid() {
+        let (log, t0) = (RejectLog::default(), Instant::now());
+        assert_eq!(log.admit(t0), Some(0));
+        assert_eq!(log.admit(t0), None);
+        assert_eq!(log.admit(t0 + Duration::from_secs(59)), None);
+        assert_eq!(log.admit(t0 + REJECT_LOG_INTERVAL), Some(2));
+        assert_eq!(log.admit(t0 + REJECT_LOG_INTERVAL * 2), Some(0));
+    }
 }
