@@ -1031,7 +1031,10 @@ async fn agent_refuses_unsafe_configuration() {
 
     // Output directory that is not memory-backed.
     let mut bad = good.clone();
-    bad.output_dir = "/proc".into();
+    // macOS has no /proc, and the agent treats no directory there as memory-backed.
+    if cfg!(target_os = "linux") {
+        bad.output_dir = "/proc".into();
+    }
     bad.require_tmpfs = true;
     assert!(Agent::new(bad).unwrap_err().contains("tmpfs"));
 
