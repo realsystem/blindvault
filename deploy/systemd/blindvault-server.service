@@ -15,7 +15,8 @@
 [Unit]
 Description=blindvault server (untrusted ciphertext store, mTLS)
 Documentation=https://github.com/realsystem/blindvault
-After=network-online.target
+# time-sync: certificates cannot be checked with a wrong clock.
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]

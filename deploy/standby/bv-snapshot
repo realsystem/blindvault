@@ -1,0 +1,12 @@
+#!/bin/sh
+# Write a consistent copy of a (running) blindvault database to a single file.
+#
+#   bv-snapshot DATABASE.db SNAPSHOT.db
+set -eu
+[ $# -eq 2 ] || { echo "usage: $0 DATABASE.db SNAPSHOT.db" >&2; exit 2; }
+[ -f "$1" ] || { echo "$1: no such file" >&2; exit 1; }
+rm -f "$2.new"
+# Not WAL: a WAL database cannot be opened by a reader that may not write next to it.
+sqlite3 -bail "$1" ".timeout 10000" ".backup '$2.new'"
+sqlite3 -bail "$2.new" "PRAGMA journal_mode=DELETE" >/dev/null
+mv "$2.new" "$2"

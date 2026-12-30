@@ -274,6 +274,7 @@ impl Env {
         std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cfg = AgentConfig {
             server_url: self.url(),
+            fallback_urls: vec![],
             ca_cert: self.ca_path.clone(),
             client_cert: h.cert.clone(),
             client_key: h.tls_key.clone(),

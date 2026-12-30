@@ -1,0 +1,33 @@
+#!/bin/sh
+# Copy new envelopes and revocations from a snapshot of one blindvault database into another.
+#
+#   bv-import SNAPSHOT.db DATABASE.db
+#
+# Safe while bv-server is running. Only adds rows: nothing is deleted or changed, so a revocation
+# removed on the source stays in force here. The audit logs are separate chains and are not copied.
+# Prints "envelopes=N revocations=M". New revocations need a restart of bv-server (it reads them at
+# startup). The signatures are not checked here; agents check every envelope themselves.
+set -eu
+[ $# -eq 2 ] || { echo "usage: $0 SNAPSHOT.db DATABASE.db" >&2; exit 2; }
+for f in "$1" "$2"; do
+  [ -f "$f" ] || { echo "$f: no such file" >&2; exit 1; }
+  case $f in *\'*) echo "$f: quotes are not allowed" >&2; exit 1 ;; esac
+done
+[ "$(sqlite3 -readonly "$1" 'PRAGMA integrity_check')" = ok ] || { echo "$1: damaged snapshot" >&2; exit 1; }
+sqlite3 -bail "$2" <<SQL
+.timeout 10000
+ATTACH '$1' AS src;
+CREATE TEMP TABLE n(e INTEGER, r INTEGER);
+INSERT INTO n VALUES (0, 0);
+BEGIN IMMEDIATE;
+INSERT INTO main.envelopes (secret_id, version, epoch, expires_at, bucket_size, envelope, created_at)
+  SELECT secret_id, version, epoch, expires_at, bucket_size, envelope, created_at FROM src.envelopes s
+  WHERE NOT EXISTS (SELECT 1 FROM main.envelopes m WHERE m.secret_id = s.secret_id AND m.version = s.version);
+UPDATE n SET e = changes();
+INSERT INTO main.revocations (cert_serial, host_id, reason, revoked_by, revoked_at, signature)
+  SELECT cert_serial, host_id, reason, revoked_by, revoked_at, signature FROM src.revocations s
+  WHERE NOT EXISTS (SELECT 1 FROM main.revocations m WHERE m.signature = s.signature);
+UPDATE n SET r = changes();
+COMMIT;
+SELECT 'envelopes=' || e || ' revocations=' || r FROM n;
+SQL

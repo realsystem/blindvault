@@ -265,6 +265,11 @@ a full disk **stops secret delivery**; the server warns when less than 512 MB is
 `sqlite3 blindvault.db ".backup backup.db"`. The database contains only ciphertext and public metadata. Restoring an older backup can
 roll the server back; agents refuse the rollback, but affected hosts then show `Rejected: rollback` until you publish a newer version.
 
+### Standby server
+
+[`deploy/standby/`](deploy/standby): a second server that agents switch to by themselves, copied from the first every 5 minutes, with daily
+backups and the steps for an outage.
+
 ### Agent behaviour worth knowing
 
 - Files are written `O_CREAT|O_EXCL|O_NOFOLLOW`, mode `0400` (or `0440`), `fsync`ed, then renamed over the target: readers never see a partial file.
@@ -278,7 +283,7 @@ roll the server back; agents refuse the rollback, but affected hosts then show `
 
 - `Cargo.toml` pins every direct dependency to an **exact** version (`scripts/pin-versions.py`); `Cargo.lock` is committed and CI builds with `--locked`. Bumps arrive as Dependabot PRs that a human reviews and merges. Nothing auto-merges or auto-deploys.
 - [`deny.toml`](deny.toml): permissive licences only (MIT, Apache-2.0, BSD, ISC, MPL-2.0; two narrow per-crate additions for `Zlib` and `Unicode-3.0`), known vulnerabilities and yanked crates fail, and `openssl`, `native-tls`, `aws-lc-*` are banned.
-- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and a static **musl** release build. GitHub Actions are pinned to commit SHAs; Dependabot proposes updates.
+- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and static **musl** release builds for x86-64 and 64-bit ARM (kept as artifacts with SHA-256 sums). GitHub Actions are pinned to commit SHAs; Dependabot proposes updates.
 
 ## Known limitations and deviations
 

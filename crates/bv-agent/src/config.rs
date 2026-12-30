@@ -32,6 +32,10 @@ fn default_mode() -> u32 {
 pub struct AgentConfig {
     /// `https://` URL of bv-server.
     pub server_url: String,
+    /// `https://` URLs of standby servers, tried in order when `server_url` is unreachable.
+    /// They get no extra trust: every answer passes the same checks as the primary's.
+    #[serde(default)]
+    pub fallback_urls: Vec<String>,
     /// CA that signed the server certificate.
     pub ca_cert: PathBuf,
     /// This host's mTLS client certificate (CN = `host_id` hex).
@@ -104,6 +108,9 @@ impl AgentConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !self.server_url.starts_with("https://") {
             return Err("server_url must start with https://".into());
+        }
+        if !self.fallback_urls.iter().all(|u| u.starts_with("https://")) {
+            return Err("fallback_urls must start with https://".into());
         }
         if self.admin_pubkeys.is_empty() {
             return Err("admin_pubkeys must not be empty".into());
@@ -190,6 +197,8 @@ state_file = "/var/lib/blindvault/state"
     #[test]
     fn rejections() {
         assert!(parse(&base().replace("https://", "http://")).is_err());
+        assert!(parse(&format!("fallback_urls = [\"http://b\"]\n{}", base())).is_err());
+        assert!(parse(&format!("fallback_urls = [\"https://b\"]\n{}", base())).is_ok());
         assert!(
             parse(&format!(
                 "{}\nbogus = 1",
