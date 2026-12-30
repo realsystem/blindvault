@@ -86,3 +86,45 @@ jobs:
             file "$f" | grep -E "statically linked|static-pie linked"
             ls -l "$f"
           done
+      - name: Checksums
+        run: cd target/x86_64-unknown-linux-musl/release && sha256sum bv-server bv-agent bv-admin | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blindvault-x86_64
+          path: |
+            target/x86_64-unknown-linux-musl/release/bv-server
+            target/x86_64-unknown-linux-musl/release/bv-agent
+            target/x86_64-unknown-linux-musl/release/bv-admin
+            target/x86_64-unknown-linux-musl/release/SHA256SUMS
+
+  # Tests and static build on a real 64-bit ARM machine (Raspberry Pi 3 and later).
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with: { toolchain: stable, targets: aarch64-unknown-linux-musl }
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --workspace --locked
+      - name: Static release build
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target aarch64-unknown-linux-musl -p bv-server -p bv-agent -p bv-admin
+      - name: Binaries must be static
+        run: |
+          for b in bv-server bv-agent bv-admin; do
+            f=target/aarch64-unknown-linux-musl/release/$b
+            file "$f" | grep -E "statically linked|static-pie linked"
+            ls -l "$f"
+          done
+      - name: Checksums
+        run: cd target/aarch64-unknown-linux-musl/release && sha256sum bv-server bv-agent bv-admin | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blindvault-aarch64
+          path: |
+            target/aarch64-unknown-linux-musl/release/bv-server
+            target/aarch64-unknown-linux-musl/release/bv-agent
+            target/aarch64-unknown-linux-musl/release/bv-admin
+            target/aarch64-unknown-linux-musl/release/SHA256SUMS

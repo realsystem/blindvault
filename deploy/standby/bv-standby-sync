@@ -1,0 +1,28 @@
+#!/bin/sh
+# Runs on the standby (blindvault-standby-sync.timer): fetch the primary's snapshot, import it,
+# keep one copy a day. Settings: /etc/blindvault/standby.env (PRIMARY=user@host, KEEP_DAYS).
+set -eu
+: "${PRIMARY:?}" "${KEEP_DAYS:=30}"
+DB=/var/lib/blindvault/blindvault.db
+BACKUPS=/var/backups/blindvault
+umask 077
+mkdir -p "$BACKUPS"
+tmp=$(mktemp "$BACKUPS/.incoming.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+# The key can do one thing: the primary answers with its latest snapshot.
+ssh -i /etc/blindvault/sync.key -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=/etc/blindvault/sync.known_hosts "$PRIMARY" >"$tmp"
+[ "$(sqlite3 -readonly "$tmp" 'PRAGMA integrity_check')" = ok ] || { echo "damaged snapshot" >&2; exit 1; }
+# Root must not create files next to the database: import as the database's owner.
+install -m 0640 -g blindvault "$tmp" /run/blindvault-import.db
+result=$(runuser -u blindvault -- /usr/local/bin/bv-import /run/blindvault-import.db "$DB")
+rm -f /run/blindvault-import.db
+case $result in
+  "envelopes=0 revocations=0") ;;
+  *) echo "imported $result" ;;
+esac
+# bv-server reads revocations at startup.
+case $result in *" revocations=0") ;; *) systemctl restart blindvault-server ;; esac
+# The last snapshot of each day, with the primary's audit log.
+mv "$tmp" "$BACKUPS/blindvault-$(date -u +%Y%m%d).db"
+find "$BACKUPS" -name 'blindvault-*.db' -mtime "+$KEEP_DAYS" -delete

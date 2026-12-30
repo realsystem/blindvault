@@ -4,6 +4,10 @@
 #       bv-agent --config /etc/blindvault/agent.toml --once (init container: exit 0 only if all secrets are rendered)
 
 server_url = "https://vault.lan:8443"      # must be https://
+# Standby servers, used when server_url is unreachable (deploy/standby/README.md):
+fallback_urls = ["https://vault2.lan:8443"]
+# Standby servers, used when server_url is unreachable (see deploy/standby/README.md):
+# fallback_urls = ["https://vault2.lan:8443"]
 ca_cert     = "/etc/blindvault/ca.pem"      # CA that signed the server certificate (the only trust anchor)
 client_cert = "/etc/blindvault/host.pem"    # this host's mTLS certificate; its CN must equal host_id (hex)
 client_key  = "/etc/blindvault/host.tls.key" # mode 0600/0400

@@ -1,0 +1,13 @@
+[Unit]
+Description=blindvault: copy the primary's database to this standby
+After=network-online.target blindvault-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/blindvault/standby.env
+ExecStart=/usr/local/bin/bv-standby-sync
+TimeoutStartSec=300
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

@@ -22,7 +22,7 @@ use bv_crypto::{
 };
 use bv_mem::LockedBuffer;
 use bv_proto::canonical::from_cbor;
-use bv_proto::client::MtlsClient;
+use bv_proto::client::{MtlsClient, Response};
 use bv_proto::expiry::CertExpiry;
 use bv_proto::fsutil::atomic_write;
 use bv_proto::{Envelope, hex32, now_unix};
@@ -182,7 +182,10 @@ fn rand_up_to(max: u64) -> u64 {
 /// The host agent.
 pub struct Agent {
     cfg: AgentConfig,
-    client: MtlsClient,
+    /// The primary, then the standbys in order.
+    clients: Vec<MtlsClient>,
+    /// Index into `clients` of the server that answered last. Each poll starts at the primary.
+    active: usize,
     certs: [CertExpiry; 2],
     keys: HostKeyPair,
     pinned: Vec<VerifyingKey>,
@@ -230,13 +233,13 @@ impl Agent {
                 VerifyingKey::from_bytes(&raw).map_err(|_| format!("invalid ed25519 key: {s}"))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let client = MtlsClient::new(
-            &cfg.server_url,
-            &cfg.ca_cert,
-            &cfg.client_cert,
-            &cfg.client_key,
-        )
-        .map_err(|e| e.to_string())?;
+        let clients = std::iter::once(&cfg.server_url)
+            .chain(&cfg.fallback_urls)
+            .map(|url| {
+                MtlsClient::new(url, &cfg.ca_cert, &cfg.client_cert, &cfg.client_key)
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let certs = [
             CertExpiry::load("client_cert", &cfg.client_cert).map_err(|e| e.to_string())?,
             CertExpiry::load("ca_cert", &cfg.ca_cert).map_err(|e| e.to_string())?,
@@ -255,7 +258,8 @@ impl Agent {
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Self {
             cfg,
-            client,
+            clients,
+            active: 0,
             certs,
             keys,
             pinned,
@@ -282,15 +286,14 @@ impl Agent {
             order.swap(i, usize::try_from(rand_up_to(i as u64)).unwrap_or(0));
         }
         let mut report = TickReport::default();
+        self.active = 0;
         for t in order {
             match t {
                 Target::Dummy => {
                     if let Some(d) = &self.cfg.dummy_secret_id {
+                        let path = format!("/v1/secrets/{}", d.to_ascii_lowercase());
                         // Result deliberately ignored: this request exists only to look like a fetch.
-                        let _ = self
-                            .client
-                            .get(&format!("/v1/secrets/{}", d.to_ascii_lowercase()))
-                            .await;
+                        let _ = self.fetch(&path).await;
                     }
                 }
                 Target::Real(i) => {
@@ -303,15 +306,37 @@ impl Agent {
         report
     }
 
+    /// GET from the active server, moving on to the next one while the answer is a network error
+    /// or a 5xx. The rest of the poll stays with the server that answered, so a dead primary
+    /// costs one timeout per poll and not one per secret. A 403 or 404 is an answer, not a
+    /// failure: a standby must not be able to override a revocation.
+    async fn fetch(&mut self, path: &str) -> Result<Response, String> {
+        let mut errors = Vec::new();
+        for i in self.active..self.clients.len() {
+            let error = match self.clients[i].get(path).await {
+                Ok(r) if r.status < 500 => {
+                    if i != self.active {
+                        tracing::warn!(standby = i, "primary server failed; using a standby");
+                        self.active = i;
+                    }
+                    return Ok(r);
+                }
+                Ok(r) => format!("server status {}", r.status),
+                Err(e) => e.to_string(),
+            };
+            errors.push(error);
+        }
+        Err(errors.join("; standby: "))
+    }
+
     async fn sync_one(&mut self, id: &[u8; 32], id_hex: &str, file: &str) -> Outcome {
-        let resp = match self.client.get(&format!("/v1/secrets/{id_hex}")).await {
+        let resp = match self.fetch(&format!("/v1/secrets/{id_hex}")).await {
             Ok(r) => r,
-            Err(e) => return Outcome::Unreachable(e.to_string()),
+            Err(e) => return Outcome::Unreachable(e),
         };
         match resp.status {
             200 => {}
             c @ (403 | 404) => return Outcome::Unavailable(c),
-            c if c >= 500 => return Outcome::Unreachable(format!("server status {c}")),
             c => return Outcome::Rejected(format!("unexpected server status {c}")),
         }
         let rej = |m: &str| Outcome::Rejected(m.to_string());
