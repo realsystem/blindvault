@@ -51,7 +51,7 @@ impl fmt::Display for Error {
             Self::Expired => f.write_str("secret has expired"),
             Self::InvalidKey(m) => write!(f, "invalid key: {m}"),
             Self::InsecurePermissions(m) => write!(f, "insecure file: {m}"),
-            Self::Kdf => f.write_str("key derivation or key file decryption failed"),
+            Self::Kdf => f.write_str("wrong or missing passphrase, or damaged key file"),
             Self::Transport(m) => write!(f, "transport error: {m}"),
             Self::Io(e) => write!(f, "i/o error: {e}"),
         }

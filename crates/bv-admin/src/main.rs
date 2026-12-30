@@ -10,6 +10,7 @@ use bv_admin::{
 use bv_crypto::adminfile::KdfCost;
 use bv_crypto::parse_host_id;
 use bv_proto::client::MtlsClient;
+use bv_proto::expiry::CertExpiry;
 use bv_proto::fsutil::{read_private_file, write_new_private};
 use clap::{Parser, Subcommand};
 use std::io::{IsTerminal, Write};
@@ -164,10 +165,17 @@ fn client(
     cert: Option<&Path>,
     key: Option<&Path>,
 ) -> Result<MtlsClient, String> {
+    let cert = cert.unwrap_or(&cfg.client_cert);
+    for (what, path) in [("client_cert", cert), ("ca_cert", cfg.ca_cert.as_path())] {
+        let expiry = CertExpiry::load(what, path).map_err(|e| e.to_string())?;
+        if let Some(w) = expiry.warning(bv_proto::now_unix()) {
+            eprintln!("warning: {w}");
+        }
+    }
     MtlsClient::new(
         url.unwrap_or(&cfg.server_url),
         &cfg.ca_cert,
-        cert.unwrap_or(&cfg.client_cert),
+        cert,
         key.unwrap_or(&cfg.client_key),
     )
     .map_err(|e| e.to_string())
@@ -369,7 +377,12 @@ async fn run(cli: Cli) -> Result<(), String> {
                 "audit chain OK: {} entries verified, {} new",
                 r.last_id, r.checked
             );
-            if !r.anchored {
+            if let (false, Some(cp)) = (r.anchored, &checkpoint) {
+                eprintln!(
+                    "note: checkpoint created at {}; later runs will use it to detect truncation and rewrites. Keep it off the server.",
+                    cp.display()
+                );
+            } else if !r.anchored {
                 eprintln!(
                     "note: no checkpoint was used; truncation of the newest entries is not detectable. Use --checkpoint."
                 );

@@ -4,6 +4,7 @@
 use bv_agent::Agent;
 use bv_agent::config::AgentConfig;
 use clap::Parser;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use tokio::signal::unix::{SignalKind, signal};
@@ -22,7 +23,12 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt().with_target(false).init();
+    // Colour only for a person at a terminal, never in the journal.
+    let ansi = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_ansi(ansi)
+        .init();
     let args = Args::parse();
     if let Err(e) = bv_mem::disable_core_dumps() {
         tracing::error!("cannot disable core dumps: {e}");
@@ -43,6 +49,7 @@ async fn main() -> ExitCode {
         }
     };
     if args.once {
+        agent.warn_expiring();
         let report = agent.poll_once().await;
         for (file, o) in &report.results {
             eprintln!("{file}: {o:?}");

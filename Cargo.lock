@@ -312,6 +312,7 @@ dependencies = [
  "serde",
  "tempfile",
  "tokio",
+ "x509-parser",
  "zeroize",
 ]
 
@@ -328,6 +329,7 @@ dependencies = [
  "hex",
  "hyper",
  "hyper-util",
+ "nix",
  "rusqlite",
  "rustls",
  "serde",

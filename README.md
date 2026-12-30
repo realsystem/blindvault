@@ -234,12 +234,31 @@ Run these once after installation, and again after major changes. Use a test sec
   **Removed hosts keep whatever they already read: rotate the real secret too.**
 - **Revoke:** by certificate serial (hex) or by `--host-id`. Effective on the next request, no restart.
 
+### Renewing certificates
+
+`dev-pki.sh` certificates last one year (the CA five). `bv-server`, `bv-agent` and `bv-admin` log a warning from 30 days before
+their own certificate or CA expires. After expiry, agents can no longer fetch: running hosts keep their files, but a host that
+reboots gets **no secrets** until its certificate is renewed. Certificates are read at startup, so restart the service afterwards.
+
+1. **Host:** run `dev-pki.sh client pki <name> <same host id>`, install the new certificate and key, then
+   `systemctl restart blindvault-agent`. The host key bundle and the envelopes do not change, and rendered files survive the restart.
+2. **Server:** run `dev-pki.sh server …` with the same SANs, install both files, then `systemctl restart blindvault-server`.
+3. **Admin:** the new certificate has a new fingerprint. Add it to `admin_cert_fingerprints` next to the old one, restart the
+   server, switch `admin.toml` to the new files, then remove the old fingerprint.
+4. **CA:** put the old and the new CA certificate in the same `ca.pem` on every machine and restart, reissue all certificates from
+   the new CA, then remove the old one.
+
+The old certificate stays valid until it expires. If its key may have leaked, revoke it by serial.
+
 ### Audit log
 
 Each entry hashes `prev_hash` (genesis = 32 zero bytes) with its own fields. `verify-audit` always re-computes the whole chain from the first row, with or without a checkpoint.
 Without a checkpoint it detects modified, deleted and reordered rows. It cannot detect truncation of the newest rows
 or a complete, internally consistent rewrite; **with `--checkpoint FILE`** (stored off the server) it detects both. Failed requests from
 *authenticated* callers are audited; unauthenticated connections are not (they must not be able to grow the log).
+
+The log is never pruned. Expect about 32 MB a year per host and secret at the default poll interval. Every read is audited first, so
+a full disk **stops secret delivery**; the server warns when less than 512 MB is free, but monitor the disk as well.
 
 ### Backup
 
@@ -259,7 +278,7 @@ roll the server back; agents refuse the rollback, but affected hosts then show `
 
 - `Cargo.toml` pins every direct dependency to an **exact** version (`scripts/pin-versions.py`); `Cargo.lock` is committed and CI builds with `--locked`. Bumps arrive as Dependabot PRs that a human reviews and merges. Nothing auto-merges or auto-deploys.
 - [`deny.toml`](deny.toml): permissive licences only (MIT, Apache-2.0, BSD, ISC, MPL-2.0; two narrow per-crate additions for `Zlib` and `Unicode-3.0`), known vulnerabilities and yanked crates fail, and `openssl`, `native-tls`, `aws-lc-*` are banned.
-- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and a static **musl** release build. GitHub Actions are referenced by tag; pin them to commit SHAs in your fork.
+- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and a static **musl** release build. GitHub Actions are pinned to commit SHAs; Dependabot proposes updates.
 
 ## Known limitations and deviations
 
@@ -275,6 +294,7 @@ Read this before relying on blindvault.
 - **`rewrap` trusts the server for "latest".** The admin tool keeps no version history, so a malicious server could offer it an older signed version to re-encrypt. Check that the printed version is the one you expect. Agents that already saw a newer version still refuse the result.
 - **Connection slots are finite.** Anonymous peers are refused before their request body is read and stalled requests are cut off, but someone on the network can still occupy `max_connections` with TLS handshakes. Firewall the port.
 - **Authenticated hosts can append audit rows** (every poll is one row, fsync'd). Fine at homelab scale; not hardened against a malicious but authenticated host.
+- **No schema migration.** Databases created before the `NOT NULL` constraints were added keep working but do not gain them.
 - Revocation is checked **per request**, not at handshake; a revoked client can still complete a TLS handshake.
 - Linux and macOS only (Unix permissions semantics); `mlock`/core-dump hardening is only effective on Linux.
 

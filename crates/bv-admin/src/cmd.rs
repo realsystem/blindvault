@@ -216,7 +216,7 @@ fn upload(client_resp: u16, version: u64) -> Result<(), String> {
     match client_resp {
         204 | 200 => Ok(()),
         409 => Err(format!(
-            "conflict: the server already has version >= {version} (or a newer epoch); pick a higher --version"
+            "conflict: the server already has version >= {version} (or a newer epoch). If an earlier run may have succeeded, the value is probably stored already: check with `bv-admin get` before publishing it again with a higher --version"
         )),
         403 => Err("denied: this certificate is not an admin, or the signing key is not pinned in server.toml".into()),
         400 => Err("rejected as malformed".into()),

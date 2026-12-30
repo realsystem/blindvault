@@ -16,6 +16,8 @@ pub mod types;
 #[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "tls")]
+pub mod expiry;
+#[cfg(feature = "tls")]
 pub mod tls;
 
 pub use error::{Error, Result};

@@ -25,6 +25,7 @@ ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+nix = { workspace = true }
 rusqlite = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
