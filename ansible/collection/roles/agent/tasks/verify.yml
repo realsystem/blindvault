@@ -43,7 +43,7 @@
       {%-   elif not r.stat.isreg or r.stat.pw_name != 'blindvault-agent' or r.stat.gr_name != 'blindvault-secrets'
                  or r.stat.mode != blindvault_agent_file_mode or r.stat.size == 0 -%}
       {%-     set _ = out.append(r.item ~ ' has the wrong owner, mode or size (' ~ r.stat.pw_name ~ ':' ~ r.stat.gr_name ~ ' ' ~ r.stat.mode ~ ')') -%}
-      {%-   elif r.stat.mtime | int < started -%}
+      {%-   elif r.stat.mtime | int < started | int -%}
       {%-     set _ = out.append(r.item ~ ' is an old file: the agent got no valid answer since it started') -%}
       {%-   endif -%}
       {%- endfor -%}
