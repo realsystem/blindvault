@@ -3,7 +3,7 @@ name: ci
 # Builds, tests and audits only. Nothing here deploys: releases are built and rolled out by a human.
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
   schedule:
     - cron: "17 5 * * 1" # weekly: new advisories show up even when the code did not change
