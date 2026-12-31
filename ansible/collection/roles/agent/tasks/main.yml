@@ -77,6 +77,24 @@
         name: realsystem.blindvault.common
         tasks_from: restart
 
+    # The agent asks every few minutes. A secret that was published after its last request would look missing until then.
+    - name: Look for secrets that are not rendered yet
+      ansible.builtin.stat:
+        path: "/run/secrets/{{ item }}"
+        get_checksum: false
+        get_mime: false
+      loop: "{{ blindvault_agent_secrets.values() | sort }}"
+      register: _blindvault_present
+
+    - name: Let the agent ask again now
+      when:
+        - not ansible_check_mode
+        - _blindvault_restart.stdout | length == 0
+        - _blindvault_present.results | rejectattr('stat.exists') | length > 0
+      ansible.builtin.systemd_service:
+        name: blindvault-agent.service
+        state: restarted
+
     - name: Verify
       when: not ansible_check_mode
       ansible.builtin.include_tasks: verify.yml
