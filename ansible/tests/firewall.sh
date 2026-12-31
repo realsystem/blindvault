@@ -12,7 +12,14 @@ reach() { docker exec "$1" timeout 2 bash -c "</dev/tcp/$address/${2:-8443}" 2>/
 reach "$allowed" || fail "a client in the list cannot connect"
 ! reach "$refused" || fail "a client that is not in the list can connect"
 reach "$refused" 22 || fail "another port is blocked"
-pass "only the clients in the list reach 8443; port 22 is not affected"
+# UDP (the host needs it for DNS and the time), also from a machine that is not in the list, also on the same port number.
+docker exec -d "$primary" python3 -c 'import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 8443)); s.sendto(*s.recvfrom(99))'
+sleep 1
+docker exec "$refused" python3 -c 'import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.sendto(b"x", (sys.argv[1], 8443)); s.recv(99)' "$address" 2>/dev/null ||
+  fail "UDP is blocked: the host would lose DNS and the time"
+pass "only the clients in the list reach 8443; port 22 and UDP are not affected"
 
 # Another table, and the hand-written file as it is on a machine that was set up before this role existed.
 docker exec -i "$primary" sh -eu <<'E'

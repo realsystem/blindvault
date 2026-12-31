@@ -14,9 +14,8 @@ table inet blindvault {
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
-		tcp dport != {{ blindvault_firewall_port }} accept
-		iif lo accept
-		ip saddr @clients accept
-		drop
+		tcp dport {{ blindvault_firewall_port }} iif lo accept
+		tcp dport {{ blindvault_firewall_port }} ip saddr @clients accept
+		tcp dport {{ blindvault_firewall_port }} drop
 	}
 }
