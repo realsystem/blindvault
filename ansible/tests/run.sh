@@ -251,6 +251,11 @@ on primary sh -c 'ls /opt/blindvault/manual-*/bv-server' >/dev/null && pass "the
 pids >"$W/pids.before"
 deploy; unchanged "second run"; same "no service was restarted" pids
 play verify || fail verify; unchanged "verify alone"
+on web sh -c 'echo "{\"version\": broken" > /var/lib/realsystem/blindvault-agent.json'
+deploy
+on web sh -c 'grep -q broken /var/lib/realsystem/blindvault-agent.json.unreadable-* && grep -q settings_sha256 /var/lib/realsystem/blindvault-agent.json' ||
+  fail "the unreadable record was not kept and replaced"
+same "an unreadable record is set aside, nothing restarts" pids
 deploy --check --diff; unchanged "check mode on a finished installation"
 
 step "a settings change"

@@ -15,10 +15,10 @@
   failed_when: false
 
 - name: Understand the record
-  vars:
-    text: "{{ _blindvault_record.content | default('') | b64decode }}"
   ansible.builtin.set_fact:
-    _blindvault_record_ok: "{{ text is search('^\\s*\\{[^{}]*\\}\\s*$') and text is search('\"version\"') and text is search('\"settings_sha256\"') }}"
+    _blindvault_record_ok: >-
+      {{ _blindvault_record.content | default('') | b64decode is search(
+         '^{"version": "[0-9a-f]{40}", "settings_sha256": "[0-9a-f]{64}", "time": "[^"]*"}\s*$') }}
 
 - name: Keep a record that cannot be read under another name
   when: _blindvault_record.content is defined and not _blindvault_record_ok
