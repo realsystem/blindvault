@@ -1,0 +1,94 @@
+---
+# Input and preconditions every role shares. Read-only.
+- name: Facts
+  when: ansible_facts['architecture'] is not defined or ansible_facts['service_mgr'] is not defined
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Check the version and the checksum
+  vars:
+    arch: "{{ ansible_facts['architecture'] }}"
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: "{{ blindvault_version is match('^[0-9a-f]{40}$') or blindvault_allow_unpinned | bool }}"
+      msg: blindvault_version must be a full 40-digit commit id (or set blindvault_allow_unpinned for a test).
+    - that: "{{ blindvault_version is match('^[A-Za-z0-9][A-Za-z0-9._/-]*$') }}"
+      msg: blindvault_version must be a commit id or a branch name.
+    - that: "{{ ansible_facts['service_mgr'] == 'systemd' }}"
+      msg: This host does not run systemd.
+    - that: "{{ arch in ['x86_64', 'aarch64'] }}"
+      msg: "There are blindvault binaries for x86_64 and aarch64 only, this host is {{ arch }}."
+    - that: "{{ blindvault_binary_sha256[arch] | default('') is match('^[0-9a-f]{64}$') }}"
+      msg: "blindvault_binary_sha256.{{ arch }} must be the SHA-256 (64 lower-case hex digits) of the release archive."
+    - that: "{{ (blindvault_binary_url[arch] | default('') | length > 0) != (blindvault_binary_archive[arch] | default('') | length > 0) }}"
+      msg: "Set either blindvault_binary_url.{{ arch }} or blindvault_binary_archive.{{ arch }}, not both."
+    - that: "{{ blindvault_binary_url[arch] | default('https://') is match('https://') }}"
+      msg: "blindvault_binary_url.{{ arch }} must start with https://."
+
+- name: Look for the archive on the controller
+  when: blindvault_binary_archive[ansible_facts['architecture']] | default('') | length > 0
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ blindvault_binary_archive[ansible_facts['architecture']] }}"
+    checksum_algorithm: sha256
+  register: _blindvault_local_archive
+
+- name: Check the archive on the controller
+  when: _blindvault_local_archive is not skipped
+  ansible.builtin.assert:
+    that:
+      - _blindvault_local_archive.stat.exists
+      - _blindvault_local_archive.stat.checksum | default('') == blindvault_binary_sha256[ansible_facts['architecture']]
+    fail_msg: >-
+      {{ blindvault_binary_archive[ansible_facts['architecture']] }} on the controller is missing or its SHA-256 is not
+      blindvault_binary_sha256.{{ ansible_facts['architecture'] }}.
+    quiet: true
+
+- name: Look at the installed release
+  ansible.builtin.command: "cat {{ (blindvault_install_dir ~ '/' ~ blindvault_version ~ '/ARCHIVE_SHA256') | quote }}"
+  register: _blindvault_installed_sha
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: A version is installed once and never replaced
+  ansible.builtin.assert:
+    that: _blindvault_installed_sha.rc != 0 or _blindvault_installed_sha.stdout | trim == blindvault_binary_sha256[ansible_facts['architecture']]
+    fail_msg: >-
+      {{ blindvault_install_dir }}/{{ blindvault_version }} was installed from an archive with another SHA-256
+      ({{ _blindvault_installed_sha.stdout | trim }}). Two different builds of one version: find out why before you go on.
+    quiet: true
+
+- name: Look at the checkout
+  ansible.builtin.command:
+    argv: [git, --no-optional-locks, -C, "{{ blindvault_checkout_dir }}", status, --porcelain]
+  register: _blindvault_git_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The checkout must not have local changes
+  ansible.builtin.assert:
+    that: _blindvault_git_status.rc != 0 or _blindvault_git_status.stdout | length == 0
+    fail_msg: "{{ blindvault_checkout_dir }} has local changes. Move them away first; nothing was changed."
+    quiet: true
+
+- name: Look for the clock service # noqa: command-instead-of-module
+  when: blindvault_wait_for_clock | bool
+  ansible.builtin.command: systemctl cat systemd-time-wait-sync.service
+  register: _blindvault_clock_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The clock service must exist
+  when: blindvault_wait_for_clock | bool
+  ansible.builtin.assert:
+    that: _blindvault_clock_unit.rc == 0
+    fail_msg: blindvault_wait_for_clock needs systemd-timesyncd, which is not installed here.
+    quiet: true

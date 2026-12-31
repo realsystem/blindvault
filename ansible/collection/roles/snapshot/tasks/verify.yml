@@ -1,0 +1,30 @@
+---
+# Read-only.
+- name: Look at the timer and the last snapshot
+  ansible.builtin.command:
+    argv: [/bin/sh, -s]
+    stdin: "{{ lookup('ansible.builtin.file', 'look.sh') }}"
+  register: _blindvault_snapshot
+  changed_when: false
+  failed_when: false
+  until: _blindvault_snapshot.stdout_lines | length == 5
+  retries: 5
+  delay: 3
+  check_mode: false
+
+- name: The snapshot must be fresh, whole and readable for the standby
+  vars:
+    lines: "{{ _blindvault_snapshot.stdout_lines }}"
+  ansible.builtin.assert:
+    that:
+      - lines | length == 5
+      - lines[0] == 'active'
+      - lines[1] == 'enabled'
+      - lines[2] | int < blindvault_snapshot_max_age_minutes | int
+      - lines[3] == 'blindvault:blindvault-sync 640'
+      - lines[4] == 'ok'
+    fail_msg: >-
+      Expected a timer that is active and enabled and a whole snapshot, younger than {{ blindvault_snapshot_max_age_minutes }} minutes,
+      with blindvault:blindvault-sync 640. Found: {{ (lines + _blindvault_snapshot.stderr_lines) | join(', ') }}.
+      Look at: journalctl -u blindvault-snapshot
+    quiet: true

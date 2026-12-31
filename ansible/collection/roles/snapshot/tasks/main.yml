@@ -1,0 +1,101 @@
+---
+- name: Validate
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the release next to the running one
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: install
+
+- name: Group of the standby's account
+  ansible.builtin.group:
+    name: blindvault-sync
+    system: true
+
+- name: Account the standby logs in to
+  ansible.builtin.user:
+    name: blindvault-sync
+    group: blindvault-sync
+    system: true
+    home: /var/lib/blindvault-sync
+    shell: /bin/sh
+
+- name: Key directory, not writable for the account
+  ansible.builtin.file:
+    path: /var/lib/blindvault-sync/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render the settings
+  ansible.builtin.set_fact:
+    _blindvault_settings: |
+      {% for key in blindvault_sync_public_keys %}
+      restrict,command="cat /run/blindvault-snapshot/latest.db" {{ key }}
+      {% endfor %}
+
+- name: Switch, check, and go back if it does not work
+  vars:
+    blindvault_apply_links: [bv-snapshot, bv-import]
+    blindvault_apply_units: [blindvault-snapshot.service, blindvault-snapshot.timer]
+    blindvault_apply_files:
+      - {dest: /var/lib/blindvault-sync/.ssh/authorized_keys, content: "{{ _blindvault_settings }}"}
+      - {dest: /etc/systemd/system/blindvault-snapshot.service, release: blindvault-snapshot.service}
+      - {dest: /etc/systemd/system/blindvault-snapshot.timer, release: blindvault-snapshot.timer}
+  block:
+    - name: Switch to the release and the settings
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: apply
+
+    - name: Start the timer
+      when: not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: blindvault-snapshot.timer
+        enabled: true
+        state: started
+
+    - name: Look at the last snapshot
+      ansible.builtin.stat:
+        path: /run/blindvault-snapshot/latest.db
+        get_checksum: false
+      register: _blindvault_latest
+
+    - name: Take a snapshot now, if the script or the unit is new
+      when: not ansible_check_mode and (_blindvault_switched or not _blindvault_latest.stat.exists)
+      ansible.builtin.systemd_service:
+        name: blindvault-snapshot.service
+        state: restarted
+
+    - name: Verify
+      when: not ansible_check_mode
+      ansible.builtin.include_tasks: verify.yml
+  rescue:
+    - name: Remember the reason
+      ansible.builtin.set_fact:
+        _blindvault_reason: "{{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('unknown')) }}"
+
+    - name: Go back
+      when: _blindvault_before.links | default({}) | length > 0 and not ansible_check_mode
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: rollback
+
+    - name: Report
+      ansible.builtin.fail:
+        msg: >-
+          The blindvault snapshot failed its checks: {{ _blindvault_reason }}
+          {{ 'The previous scripts, units and keys are back.' if _blindvault_before.links | default({}) | length > 0
+             else 'There was no earlier version to go back to.' if 'links' in _blindvault_before else 'Nothing had been switched yet.' }}
+          Look at: journalctl -u blindvault-snapshot
+
+- name: Record the result
+  when: not ansible_check_mode
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: state
+  vars:
+    blindvault_state:
+      name: snapshot
+      settings: "{{ _blindvault_settings }}"

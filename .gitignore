@@ -10,3 +10,5 @@
 ca.key
 /local/
 .env
+/.collections/
+/dist/

@@ -1,0 +1,16 @@
+---
+namespace: realsystem
+name: blindvault
+version: 0.1.0
+readme: README.md
+authors:
+  - realsystem
+description: Installs, upgrades and checks blindvault servers, their standby copy and the host agents.
+license_file: LICENSE
+tags: [security, secrets, homelab, infrastructure]
+dependencies: {}
+repository: https://github.com/realsystem/blindvault
+documentation: https://github.com/realsystem/blindvault/tree/main/ansible/collection
+homepage: https://github.com/realsystem/blindvault
+issues: https://github.com/realsystem/blindvault/issues
+build_ignore: ["*.tar.gz"]

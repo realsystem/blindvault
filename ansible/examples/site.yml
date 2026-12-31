@@ -1,0 +1,34 @@
+---
+# One machine at a time, the standby first: the primary is not touched unless the standby works.
+#   ansible-playbook -i inventory.yml site.yml --check --diff
+#   ansible-playbook -i inventory.yml site.yml
+- name: Check the settings of every machine before anything changes
+  hosts: blindvault
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - name: Validate
+      ansible.builtin.include_role:
+        name: "realsystem.blindvault.{{ item }}"
+        tasks_from: validate
+      loop: "{{ blindvault_roles }}"
+
+- name: Standby, then primary
+  hosts: standby:primary
+  order: inventory
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - name: Deploy
+      ansible.builtin.include_role:
+        name: "realsystem.blindvault.{{ item }}"
+      loop: "{{ blindvault_roles }}"
+
+- name: Agents
+  hosts: agents
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  roles:
+    - role: realsystem.blindvault.agent

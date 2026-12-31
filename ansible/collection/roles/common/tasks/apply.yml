@@ -1,0 +1,100 @@
+---
+# Switches one service to the release: files first, then the links in /usr/local/bin, each replaced in one step.
+# What was there is remembered in _blindvault_before, for rollback.yml.
+#   blindvault_apply_links: [bv-server]
+#   blindvault_apply_files: [{dest, content | release (name in the release), mode, group}]
+- name: Look at the present links
+  ansible.builtin.stat:
+    path: "/usr/local/bin/{{ item }}"
+    checksum_algorithm: sha256
+  loop: "{{ blindvault_apply_links }}"
+  register: _blindvault_links
+
+- name: Read the present files
+  ansible.builtin.slurp:
+    src: "{{ item.dest }}"
+  loop: "{{ blindvault_apply_files }}"
+  loop_control: {label: "{{ item.dest }}"}
+  register: _blindvault_old_files
+  failed_when: _blindvault_old_files.msg | default('') | length > 0 and _blindvault_old_files.msg is not search('not found')
+
+- name: Keep a binary that was installed by hand
+  when: item.stat.exists and not item.stat.islnk
+  ansible.builtin.file:
+    path: "{{ blindvault_install_dir }}/manual-{{ item.stat.checksum[:12] }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _blindvault_links.results }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Copy the binary that was installed by hand
+  when: not ansible_check_mode and item.stat.exists and not item.stat.islnk
+  ansible.builtin.copy:
+    src: "/usr/local/bin/{{ item.item }}"
+    dest: "{{ blindvault_install_dir }}/manual-{{ item.stat.checksum[:12] }}/{{ item.item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _blindvault_links.results }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Remember what was there
+  ansible.builtin.set_fact:
+    _blindvault_before:
+      links: >-
+        {%- set out = {} -%}
+        {%- for r in _blindvault_links.results if r.stat.exists -%}
+        {%-   set _ = out.update({r.item: r.stat.lnk_target if r.stat.islnk
+                else blindvault_install_dir ~ '/manual-' ~ r.stat.checksum[:12] ~ '/' ~ r.item}) -%}
+        {%- endfor -%}
+        {{ out }}
+      files: "{{ _blindvault_old_files.results | selectattr('content', 'defined') | list }}"
+
+- name: Write the settings
+  when: item.content is defined
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode | default('0644') }}"
+    backup: true
+  loop: "{{ blindvault_apply_files }}"
+  loop_control: {label: "{{ item.dest }}"}
+  register: _blindvault_wrote_settings
+
+- name: Install the units
+  when: item.release is defined and (_blindvault_release_stat.stat.exists or not ansible_check_mode)
+  ansible.builtin.copy:
+    src: "{{ _blindvault_release }}/{{ item.release }}"
+    dest: "{{ item.dest }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop: "{{ blindvault_apply_files }}"
+  loop_control: {label: "{{ item.dest }}"}
+  register: _blindvault_wrote_units
+
+- name: Switch to the release
+  when: _blindvault_release_stat.stat.exists or not ansible_check_mode
+  ansible.builtin.file:
+    src: "{{ _blindvault_release }}/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+    force: true
+    owner: root
+    group: root
+  loop: "{{ blindvault_apply_links }}"
+  register: _blindvault_linked
+
+- name: Did anything change
+  ansible.builtin.set_fact:
+    _blindvault_switched: "{{ _blindvault_wrote_settings is changed or _blindvault_wrote_units is changed or _blindvault_linked is changed }}"
+
+- name: Load changed units
+  ansible.builtin.include_tasks: reload.yml

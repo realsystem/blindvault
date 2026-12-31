@@ -1,0 +1,73 @@
+---
+argument_specs:
+  main:
+    short_description: Snapshots of the primary for a standby, install, upgrade and check
+    options: &options
+      blindvault_version:
+        description: Commit (40 hex digits) of the blindvault repository. The scripts, units and binaries all come from it.
+        type: str
+        required: true
+      blindvault_allow_unpinned:
+        description: Accept a branch name as version. Only for tests.
+        type: bool
+        default: false
+      blindvault_repo_url:
+        description: Where to clone the repository from.
+        type: str
+        default: https://github.com/realsystem/blindvault.git
+      blindvault_checkout_dir:
+        description: Root-owned clone on the host. Local changes in it are an error.
+        type: path
+        default: /opt/realsystem/blindvault
+      blindvault_install_dir:
+        description: Each release goes to a directory of its own below this one.
+        type: path
+        default: /opt/blindvault
+      blindvault_binary_url:
+        description: Address (https) of the release archive for each architecture.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_archive:
+        description: Release archive on the controller for each architecture, instead of blindvault_binary_url.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_sha256:
+        description: SHA-256 of the release archive for each architecture.
+        type: dict
+        required: true
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_sync_public_keys:
+        description: Public keys (ssh-ed25519) of the standbys. Each may only fetch the last snapshot.
+        type: list
+        elements: str
+        required: true
+      blindvault_snapshot_max_age_minutes:
+        description: The check fails if the last snapshot is older.
+        type: int
+        default: 15
+  validate:
+    short_description: Snapshots of the primary for a standby, check the settings and the host, change nothing
+    options: *options
+  verify:
+    short_description: Snapshots of the primary for a standby, check the running service, change nothing
+    options: *options

@@ -1,0 +1,11 @@
+---
+# Shared by every role of this collection. Set these once for all hosts.
+blindvault_allow_unpinned: false
+blindvault_repo_url: https://github.com/realsystem/blindvault.git
+blindvault_checkout_dir: /opt/realsystem/blindvault
+blindvault_install_dir: /opt/blindvault
+blindvault_binary_url: {}
+blindvault_binary_archive: {}
+blindvault_ca_cert: /etc/blindvault/ca.pem
+blindvault_cert_min_days: 30
+blindvault_wait_for_clock: false

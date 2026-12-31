@@ -15,6 +15,8 @@ host key bundle to either server.
 
 ## Install
 
+By hand as below, or with the Ansible roles `server`, `snapshot` and `standby_sync` in [`ansible/collection`](../../ansible/collection).
+
 Both servers: `bv-server` as described in [`blindvault-server.service`](../systemd/blindvault-server.service), the same pins in
 `server.toml`, the `sqlite3` package, and a firewall that lets only your hosts reach the port.
 

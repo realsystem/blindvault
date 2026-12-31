@@ -1,0 +1,12 @@
+---
+# The settings shared by all roles are in ../../common/defaults/main.yml.
+blindvault_agent_fallback_urls: []
+blindvault_agent_cert: /etc/blindvault/host.pem
+blindvault_agent_tls_key: /etc/blindvault/host.tls.key
+blindvault_agent_host_key: /etc/blindvault/host.key
+blindvault_agent_file_mode: "0440"
+blindvault_agent_poll_interval_secs: 300
+blindvault_agent_jitter_secs: 60
+blindvault_agent_backoff_base_secs: 5
+blindvault_agent_backoff_max_secs: 900
+blindvault_agent_dummy_secret_id: ""

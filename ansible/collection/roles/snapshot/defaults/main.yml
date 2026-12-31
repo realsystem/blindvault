@@ -1,0 +1,3 @@
+---
+# The settings shared by all roles are in ../../common/defaults/main.yml.
+blindvault_snapshot_max_age_minutes: 15

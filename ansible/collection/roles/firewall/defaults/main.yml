@@ -1,0 +1,3 @@
+---
+blindvault_firewall_port: 8443
+blindvault_remove_interim_firewall: false

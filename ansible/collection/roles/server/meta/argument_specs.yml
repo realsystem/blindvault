@@ -1,0 +1,122 @@
+---
+argument_specs:
+  main:
+    short_description: blindvault server, install, upgrade and check
+    options: &options
+      blindvault_version:
+        description: Commit (40 hex digits) of the blindvault repository. The scripts, units and binaries all come from it.
+        type: str
+        required: true
+      blindvault_allow_unpinned:
+        description: Accept a branch name as version. Only for tests.
+        type: bool
+        default: false
+      blindvault_repo_url:
+        description: Where to clone the repository from.
+        type: str
+        default: https://github.com/realsystem/blindvault.git
+      blindvault_checkout_dir:
+        description: Root-owned clone on the host. Local changes in it are an error.
+        type: path
+        default: /opt/realsystem/blindvault
+      blindvault_install_dir:
+        description: Each release goes to a directory of its own below this one.
+        type: path
+        default: /opt/blindvault
+      blindvault_binary_url:
+        description: Address (https) of the release archive for each architecture.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_archive:
+        description: Release archive on the controller for each architecture, instead of blindvault_binary_url.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_sha256:
+        description: SHA-256 of the release archive for each architecture.
+        type: dict
+        required: true
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_ca_cert:
+        description: Certificate of the CA on the host.
+        type: path
+        default: /etc/blindvault/ca.pem
+      blindvault_cert_min_days:
+        description: Stop if a certificate is valid for fewer days than this.
+        type: int
+        default: 30
+      blindvault_wait_for_clock:
+        description: For a host without a battery clock. Wait for the network time at boot, at most 90 seconds.
+        type: bool
+        default: false
+      blindvault_admin_pubkeys:
+        description: Ed25519 public keys of the admin (hex) that may sign secrets.
+        type: list
+        elements: str
+        required: true
+      blindvault_admin_cert_fingerprints:
+        description: SHA-256 fingerprints (hex) of the admin certificates.
+        type: list
+        elements: str
+        required: true
+      blindvault_server_listen:
+        description: Address and port to listen on.
+        type: str
+        default: 0.0.0.0:8443
+      blindvault_server_cert:
+        description: Certificate of this server on the host.
+        type: path
+        default: /etc/blindvault/server.pem
+      blindvault_server_key:
+        description: Private key of this server on the host. Never read out or replaced.
+        type: path
+        default: /etc/blindvault/server.key
+      blindvault_server_revoke_max_skew_secs:
+        description: Largest clock difference for a revocation request.
+        type: int
+        default: 300
+      blindvault_server_max_connections:
+        description: Largest number of connections.
+        type: int
+        default: 256
+      blindvault_server_ca_src:
+        description: CA certificate on the controller, installed once if the host has none.
+        type: path
+        default: ""
+      blindvault_server_cert_src:
+        description: This server's certificate on the controller, installed once if the host has neither certificate nor key.
+        type: path
+        default: ""
+      blindvault_server_key_src:
+        description: This server's private key on the controller, installed once if the host has neither certificate nor key.
+        type: path
+        default: ""
+      blindvault_server_snapshot_keep:
+        description: How many copies of the database from before upgrades to keep.
+        type: int
+        default: 3
+  validate:
+    short_description: blindvault server, check the settings and the host, change nothing
+    options: *options
+  verify:
+    short_description: blindvault server, check the running service, change nothing
+    options: *options

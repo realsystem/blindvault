@@ -1,0 +1,37 @@
+---
+# Read-only.
+- name: Look at the timer # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active blindvault-standby-sync.timer
+  register: _blindvault_timer
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare this standby with the last copy of the primary
+  ansible.builtin.command:
+    argv: [/bin/sh, -s]
+    stdin: "{{ lookup('ansible.builtin.file', 'check-standby.sh') }}"
+  register: _blindvault_standby
+  changed_when: false
+  failed_when: false
+  until: _blindvault_standby.rc == 0 and _blindvault_standby.stdout_lines[1:] == ['0', '0']
+  retries: 4
+  delay: 5
+  check_mode: false
+
+- name: The standby must have a fresh and complete copy
+  vars:
+    lines: "{{ _blindvault_standby.stdout_lines }}"
+  ansible.builtin.assert:
+    that:
+      - _blindvault_timer.stdout == 'active'
+      - _blindvault_standby.rc == 0
+      - lines[0] | default(99999) | int < blindvault_sync_max_age_minutes | int
+      - lines[1:] == ['0', '0']
+    fail_msg: >-
+      The standby is not up to date. Timer: {{ _blindvault_timer.stdout }}.
+      {{ _blindvault_standby.stderr if _blindvault_standby.rc != 0 or lines | length < 3 else
+         'Last copy ' ~ lines[0] ~ ' minutes ago (limit ' ~ blindvault_sync_max_age_minutes ~ '), envelopes missing or different: '
+         ~ lines[1] ~ ', revocations missing: ' ~ lines[2] ~ '.' }}
+      Look at: journalctl -u blindvault-standby-sync
+    quiet: true

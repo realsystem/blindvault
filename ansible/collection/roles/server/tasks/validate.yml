@@ -1,0 +1,44 @@
+---
+- name: Validate the shared settings
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: validate
+
+- name: Check the server settings
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: "{{ blindvault_server_listen is match('^([0-9.]+|\\[[0-9a-fA-F:]+\\]):[0-9]+$') }}"
+      msg: "blindvault_server_listen must be address:port, for example 0.0.0.0:8443."
+    - that: >-
+        {{ blindvault_admin_cert_fingerprints | length > 0 and
+           blindvault_admin_cert_fingerprints | reject('match', '^[0-9a-f]{64}$') | length == 0 }}
+      msg: blindvault_admin_cert_fingerprints must list SHA-256 fingerprints, 64 lower-case hex digits without colons.
+    - that: "{{ blindvault_admin_pubkeys | length > 0 and blindvault_admin_pubkeys | reject('match', '^[0-9a-f]{64}$') | length == 0 }}"
+      msg: blindvault_admin_pubkeys must list the Ed25519 public keys printed by `bv-admin init-admin`, 64 lower-case hex digits.
+    - that: "{{ blindvault_server_max_connections | int > 0 and blindvault_server_revoke_max_skew_secs | int > 0 }}"
+      msg: blindvault_server_max_connections and blindvault_server_revoke_max_skew_secs must be greater than 0.
+    - that: >-
+        {{ [blindvault_server_cert_src, blindvault_server_key_src] | select | length in [0, 2] }}
+      msg: Set blindvault_server_cert_src and blindvault_server_key_src together or not at all.
+
+- name: Check the key and certificates
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: files
+  vars:
+    blindvault_files:
+      role: server
+      owner: blindvault
+      cert: "{{ blindvault_server_cert }}"
+      key: "{{ blindvault_server_key }}"
+      src: {ca: "{{ blindvault_server_ca_src }}", cert: "{{ blindvault_server_cert_src }}", key: "{{ blindvault_server_key_src }}"}
+      help: |-
+        Make a certificate for this server on the machine that holds the CA (scripts/dev-pki.sh server ...), copy it here, then:
+          useradd --system --no-create-home --shell /usr/sbin/nologin blindvault
+          install -d -m 0755 /etc/blindvault
+          install -m 0600 -o blindvault -g blindvault server.key {{ blindvault_server_key }}
+          install -m 0644 server.pem {{ blindvault_server_cert }}; install -m 0644 ca.pem {{ blindvault_ca_cert }}

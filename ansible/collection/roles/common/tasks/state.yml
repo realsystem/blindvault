@@ -1,0 +1,43 @@
+---
+# Records what was deployed, after the checks passed: blindvault_state = {name, settings}. For people; no decision depends on it.
+- name: Directory for the record
+  ansible.builtin.file:
+    path: /var/lib/realsystem
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Read the record
+  ansible.builtin.slurp:
+    src: "/var/lib/realsystem/blindvault-{{ blindvault_state.name }}.json"
+  register: _blindvault_record
+  failed_when: false
+
+- name: Understand the record
+  vars:
+    text: "{{ _blindvault_record.content | default('') | b64decode }}"
+  ansible.builtin.set_fact:
+    _blindvault_record_ok: "{{ text is search('^\\s*\\{[^{}]*\\}\\s*$') and text is search('\"version\"') and text is search('\"settings_sha256\"') }}"
+
+- name: Keep a record that cannot be read under another name
+  when: _blindvault_record.content is defined and not _blindvault_record_ok
+  ansible.builtin.command:
+    argv:
+      - mv
+      - --
+      - "/var/lib/realsystem/blindvault-{{ blindvault_state.name }}.json"
+      - "/var/lib/realsystem/blindvault-{{ blindvault_state.name }}.json.unreadable-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+  changed_when: true
+
+- name: Write the record
+  vars:
+    old: "{{ (_blindvault_record.content | b64decode | from_json) if _blindvault_record_ok else {} }}"
+    sum: "{{ blindvault_state.settings | to_json(sort_keys=true) | hash('sha256') }}"
+  when: old.version | default('') != _blindvault_commit or old.settings_sha256 | default('') != sum
+  ansible.builtin.copy:
+    content: "{{ {'version': _blindvault_commit, 'settings_sha256': sum, 'time': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')} | to_json }}\n"
+    dest: "/var/lib/realsystem/blindvault-{{ blindvault_state.name }}.json"
+    owner: root
+    group: root
+    mode: "0600"

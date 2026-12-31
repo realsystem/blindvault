@@ -1,0 +1,135 @@
+---
+argument_specs:
+  main:
+    short_description: blindvault agent, install, upgrade and check
+    options: &options
+      blindvault_version:
+        description: Commit (40 hex digits) of the blindvault repository. The scripts, units and binaries all come from it.
+        type: str
+        required: true
+      blindvault_allow_unpinned:
+        description: Accept a branch name as version. Only for tests.
+        type: bool
+        default: false
+      blindvault_repo_url:
+        description: Where to clone the repository from.
+        type: str
+        default: https://github.com/realsystem/blindvault.git
+      blindvault_checkout_dir:
+        description: Root-owned clone on the host. Local changes in it are an error.
+        type: path
+        default: /opt/realsystem/blindvault
+      blindvault_install_dir:
+        description: Each release goes to a directory of its own below this one.
+        type: path
+        default: /opt/blindvault
+      blindvault_binary_url:
+        description: Address (https) of the release archive for each architecture.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_archive:
+        description: Release archive on the controller for each architecture, instead of blindvault_binary_url.
+        type: dict
+        default: {}
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_binary_sha256:
+        description: SHA-256 of the release archive for each architecture.
+        type: dict
+        required: true
+        options:
+          x86_64:
+            description: For PCs and servers.
+            type: str
+          aarch64:
+            description: For 64-bit ARM, for example a Raspberry Pi.
+            type: str
+      blindvault_ca_cert:
+        description: Certificate of the CA on the host.
+        type: path
+        default: /etc/blindvault/ca.pem
+      blindvault_cert_min_days:
+        description: Stop if a certificate is valid for fewer days than this.
+        type: int
+        default: 30
+      blindvault_wait_for_clock:
+        description: For a host without a battery clock. Wait for the network time at boot, at most 90 seconds.
+        type: bool
+        default: false
+      blindvault_admin_pubkeys:
+        description: Ed25519 public keys of the admin (hex) that may sign secrets.
+        type: list
+        elements: str
+        required: true
+      blindvault_agent_server_url:
+        description: Address of the primary server, https.
+        type: str
+        required: true
+      blindvault_agent_fallback_urls:
+        description: Addresses of the standby servers, https.
+        type: list
+        elements: str
+        default: []
+      blindvault_agent_host_id:
+        description: Id of this host (64 hex digits), printed by bv-admin host-keygen.
+        type: str
+        required: true
+      blindvault_agent_secrets:
+        description: Secret id (64 hex digits) to file name in /run/secrets.
+        type: dict
+        required: true
+      blindvault_agent_file_mode:
+        description: Mode of the rendered files. 0440 also lets the group blindvault-secrets read them.
+        type: str
+        default: "0440"
+        choices: ["0400", "0440"]
+      blindvault_agent_cert:
+        description: Client certificate of this host.
+        type: path
+        default: /etc/blindvault/host.pem
+      blindvault_agent_tls_key:
+        description: Private key of that certificate. Never read out or replaced.
+        type: path
+        default: /etc/blindvault/host.tls.key
+      blindvault_agent_host_key:
+        description: Key bundle of this host. Never read or replaced.
+        type: path
+        default: /etc/blindvault/host.key
+      blindvault_agent_poll_interval_secs:
+        description: Seconds between two requests.
+        type: int
+        default: 300
+      blindvault_agent_jitter_secs:
+        description: Up to this many random seconds are added.
+        type: int
+        default: 60
+      blindvault_agent_backoff_base_secs:
+        description: First delay after a failure.
+        type: int
+        default: 5
+      blindvault_agent_backoff_max_secs:
+        description: Longest delay after failures.
+        type: int
+        default: 900
+      blindvault_agent_dummy_secret_id:
+        description: Optional id of a decoy secret that is fetched and ignored.
+        type: str
+        default: ""
+  validate:
+    short_description: blindvault agent, check the settings and the host, change nothing
+    options: *options
+  verify:
+    short_description: blindvault agent, check the running service, change nothing
+    options: *options

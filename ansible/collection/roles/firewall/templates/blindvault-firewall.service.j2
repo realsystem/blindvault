@@ -1,0 +1,21 @@
+# Managed by the Ansible collection realsystem.blindvault.
+# Loads one nftables table. There is no ExecStop on purpose: stopping the unit does not open the port.
+[Unit]
+Description=blindvault: who may reach port {{ blindvault_firewall_port }}
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+# nftables.service usually starts with "flush ruleset": load after it, and again when it is restarted or reloaded.
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/blindvault/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/blindvault/firewall.nft
+
+[Install]
+WantedBy=sysinit.target

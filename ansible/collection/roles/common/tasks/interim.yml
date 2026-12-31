@@ -1,0 +1,43 @@
+---
+# Removes the hand-made stop-gap: a script that set up rules for port 8443, started by a drop-in of the standby sync.
+# Only the files: rules that are loaded now belong to the firewall owner of this host.
+- name: Look for the interim firewall
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - /etc/systemd/system/blindvault-standby-sync.service.d/firewall.conf
+    - /usr/local/sbin/blindvault-firewall
+  register: _blindvault_interim
+  failed_when: false
+
+- name: Is it the known one
+  vars:
+    dropin: "{{ (_blindvault_interim.results[0].content | default('')) | b64decode }}"
+  ansible.builtin.assert:
+    that: dropin | length == 0 or dropin is search('/usr/local/sbin/blindvault-firewall')
+    fail_msg: "{{ _blindvault_interim.results[0].item }} does not start /usr/local/sbin/blindvault-firewall. It was left alone; look at it by hand."
+    quiet: true
+
+- name: Back it up
+  when: item.content is defined
+  ansible.builtin.copy:
+    src: "{{ item.item }}"
+    dest: "/var/backups/{{ item.item | basename }}.blindvault-interim"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ _blindvault_interim.results }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Remove it, the drop-in first
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ _blindvault_interim.results | map(attribute='item') | list }}"
+  register: _blindvault_interim_removed
+
+- name: Load the changed unit
+  when: _blindvault_interim_removed is changed and not ansible_check_mode
+  ansible.builtin.systemd_service:
+    daemon_reload: true

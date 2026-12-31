@@ -1,0 +1,25 @@
+# Managed by the Ansible collection realsystem.blindvault. Changes made here are overwritten.
+server_url = {{ blindvault_agent_server_url | to_json }}
+fallback_urls = {{ blindvault_agent_fallback_urls | to_json }}
+ca_cert = {{ blindvault_ca_cert | to_json }}
+client_cert = {{ blindvault_agent_cert | to_json }}
+client_key = {{ blindvault_agent_tls_key | to_json }}
+host_id = {{ blindvault_agent_host_id | to_json }}
+host_privkey_path = {{ blindvault_agent_host_key | to_json }}
+admin_pubkeys = {{ blindvault_admin_pubkeys | to_json }}
+output_dir = "/run/secrets"
+require_tmpfs = true
+file_mode = 0o{{ blindvault_agent_file_mode | regex_replace('^0', '') }}
+state_file = "/var/lib/blindvault-agent/state"
+poll_interval_secs = {{ blindvault_agent_poll_interval_secs | int }}
+jitter_secs = {{ blindvault_agent_jitter_secs | int }}
+backoff_base_secs = {{ blindvault_agent_backoff_base_secs | int }}
+backoff_max_secs = {{ blindvault_agent_backoff_max_secs | int }}
+{% if blindvault_agent_dummy_secret_id %}
+dummy_secret_id = {{ blindvault_agent_dummy_secret_id | to_json }}
+{% endif %}
+
+[secrets]
+{% for id, name in blindvault_agent_secrets | dictsort %}
+{{ id | to_json }} = {{ name | to_json }}
+{% endfor %}

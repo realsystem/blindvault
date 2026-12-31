@@ -1,0 +1,37 @@
+---
+- name: Check the list of clients
+  vars:
+    addresses: "{{ blindvault_firewall_allow | map(attribute='address') | list }}"
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: "{{ blindvault_firewall_allow | rejectattr('port', 'defined') | length == 0 and
+                blindvault_firewall_allow | map(attribute='port') | map('int') | reject('eq', blindvault_firewall_port | int) | length == 0 and
+                blindvault_firewall_allow | rejectattr('proto', 'defined') | length == 0 and
+                blindvault_firewall_allow | rejectattr('proto', 'eq', 'tcp') | length == 0 }}"
+      msg: "blindvault_firewall_allow may only hold entries for port {{ blindvault_firewall_port }}, proto tcp. This role controls no other port."
+    - that: "{{ addresses | reject('match', '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\\.(?!$|/)|(?=$|/))){4}(/([0-9]|[12][0-9]|3[0-2]))?$') | length == 0 }}"
+      msg: Every address in blindvault_firewall_allow must be an IPv4 address or network, for example 192.0.2.7 or 192.0.2.0/24.
+
+- name: Look for other firewalls and the old rules
+  ansible.builtin.command:
+    argv: [/bin/sh, -s]
+    stdin: "{{ lookup('ansible.builtin.file', 'look.sh') }}"
+  register: _blindvault_fw_found
+  changed_when: false
+  check_mode: false
+
+- name: This host must not have another firewall owner
+  vars:
+    lines: "{{ _blindvault_fw_found.stdout_lines }}"
+  ansible.builtin.assert:
+    that:
+      - lines | select('match', '^manager ') | length == 0
+      - lines | select('match', '^other ') | length == 0
+    fail_msg: >-
+      This role is only for a host without another firewall. Found: {{ lines | reject('eq', 'old-rules') | join(', ') }}.
+      If /etc/nftables.conf holds other tables next to `inet blindvault`, take that one table out by hand first; nothing was changed.
+    quiet: true

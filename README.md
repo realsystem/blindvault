@@ -171,6 +171,8 @@ bv-agent --config /etc/blindvault/agent.toml --once             # -> /run/secret
 
 ### Deploy
 
+- [`ansible/collection/`](ansible/collection): Ansible roles for the server, a standby, the agents and an optional firewall. They do the steps below, check
+  the result and go back if it fails. Keys stay with you.
 - [`deploy/systemd/`](deploy/systemd): hardened units (`NoNewPrivileges`, `ProtectSystem=strict`, `MemoryDenyWriteExecute`, empty capability set, syscall filter, `LimitMEMLOCK=infinity` for the agent). `systemd-analyze security` scores both 1.2 (OK).
 - [`deploy/Dockerfile`](deploy/Dockerfile): static musl binary in `FROM scratch`, `USER 65532`.
 - [`deploy/k8s/agent-sidecar.example.yaml`](deploy/k8s/agent-sidecar.example.yaml): init container + sidecar rendering into `emptyDir{medium: Memory}`. A future External Secrets Operator webhook adapter could serve Kubernetes `Secret`s; it is not implemented.
@@ -283,7 +285,9 @@ backups and the steps for an outage.
 
 - `Cargo.toml` pins every direct dependency to an **exact** version (`scripts/pin-versions.py`); `Cargo.lock` is committed and CI builds with `--locked`. Bumps arrive as Dependabot PRs that a human reviews and merges. Nothing auto-merges or auto-deploys.
 - [`deny.toml`](deny.toml): permissive licences only (MIT, Apache-2.0, BSD, ISC, MPL-2.0; two narrow per-crate additions for `Zlib` and `Unicode-3.0`), known vulnerabilities and yanked crates fail, and `openssl`, `native-tls`, `aws-lc-*` are banned.
-- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and static **musl** release builds for x86-64 and 64-bit ARM (kept as artifacts with SHA-256 sums). GitHub Actions are pinned to commit SHAs; Dependabot proposes updates.
+- [`ci.yml`](.github/workflows/ci.yml): `fmt`, `clippy -D warnings`, `test` (+ the smoke test), `cargo audit`, `cargo deny`, and static **musl** release builds for x86-64 and 64-bit ARM (kept as artifacts with SHA-256 sums), and a real run of the Ansible roles on three containers. GitHub Actions are pinned to commit SHAs; Dependabot proposes updates.
+- [`release.yml`](.github/workflows/release.yml): a `v*` tag pushed by the owner builds both architectures with a fixed compiler and publishes the archives, `SHA256SUMS` and
+  a build attestation (`gh attestation verify blindvault-aarch64.tar.gz --repo realsystem/blindvault`). It deploys nothing.
 
 ## Known limitations and deviations
 

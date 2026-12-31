@@ -1,0 +1,134 @@
+---
+# Puts one release into <install dir>/<commit>: binaries from the archive, scripts and units from the checkout of the same commit.
+# Nothing running uses it yet.
+- name: Look for the needed packages
+  ansible.builtin.command: dpkg-query -W -f '${Package} ${db:Status-Status}\n' git openssl sqlite3 ca-certificates
+  register: _blindvault_packages
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the needed packages
+  when: _blindvault_packages.stdout_lines | select('search', ' installed$') | length < 4
+  ansible.builtin.apt:
+    name: [git, openssl, sqlite3, ca-certificates]
+    update_cache: true
+    install_recommends: false
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ blindvault_checkout_dir | dirname }}", "{{ blindvault_install_dir }}"]
+
+- name: Which commit is checked out
+  ansible.builtin.command:
+    argv: [git, --no-optional-locks, -C, "{{ blindvault_checkout_dir }}", rev-parse, HEAD]
+  register: _blindvault_head
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Get the repository
+  when:
+    - _blindvault_head.stdout | default('') | trim != blindvault_version
+    - not (ansible_check_mode and _blindvault_packages.stdout_lines | select('search', '^git installed$') | length == 0)
+  ansible.builtin.git:
+    repo: "{{ blindvault_repo_url }}"
+    dest: "{{ blindvault_checkout_dir }}"
+    version: "{{ blindvault_version }}"
+    force: false
+    umask: "0022"
+  register: _blindvault_git
+
+- name: Remember which release is wanted
+  ansible.builtin.set_fact:
+    _blindvault_commit: "{{ _blindvault_git.after | default(blindvault_version, true) if not blindvault_version is match('^[0-9a-f]{40}$') else blindvault_version }}"
+
+- name: Name its directory, and forget what another role remembered for its rollback
+  ansible.builtin.set_fact:
+    _blindvault_release: "{{ blindvault_install_dir }}/{{ _blindvault_commit }}"
+    _blindvault_before: {}
+
+- name: Is the release installed
+  ansible.builtin.stat:
+    path: "{{ _blindvault_release }}/ARCHIVE_SHA256"
+  register: _blindvault_release_stat
+
+- name: Say what check mode cannot show
+  when: ansible_check_mode and not _blindvault_release_stat.stat.exists
+  ansible.builtin.debug:
+    msg: "Would install blindvault {{ _blindvault_commit }} to {{ _blindvault_release }} and then switch the service to it."
+  changed_when: true
+
+- name: Install the release
+  when: not ansible_check_mode and not _blindvault_release_stat.stat.exists
+  vars:
+    arch: "{{ ansible_facts['architecture'] }}"
+    staging: "{{ blindvault_install_dir }}/.new-{{ _blindvault_commit }}"
+  block:
+    - name: Remove an unfinished installation
+      ansible.builtin.file:
+        path: "{{ staging }}"
+        state: absent
+
+    - name: Staging directory
+      ansible.builtin.file:
+        path: "{{ staging }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download the archive
+      when: blindvault_binary_url[arch] | default('') | length > 0
+      ansible.builtin.get_url:
+        url: "{{ blindvault_binary_url[arch] }}"
+        dest: "{{ staging }}/archive.tar.gz"
+        checksum: "sha256:{{ blindvault_binary_sha256[arch] }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Copy the archive from the controller
+      when: blindvault_binary_archive[arch] | default('') | length > 0
+      ansible.builtin.copy:
+        src: "{{ blindvault_binary_archive[arch] }}"
+        dest: "{{ staging }}/archive.tar.gz"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Check the archive and unpack it
+      ansible.builtin.command:
+        argv: [/bin/sh, -s, --, "{{ blindvault_binary_sha256[arch] }}", "{{ _blindvault_commit }}"]
+        stdin: "{{ lookup('ansible.builtin.file', 'unpack.sh') }}"
+        chdir: "{{ staging }}"
+      changed_when: true
+
+    - name: Add the scripts and units of the same commit
+      ansible.builtin.copy:
+        src: "{{ blindvault_checkout_dir }}/deploy/{{ item }}"
+        dest: "{{ staging }}/{{ item | basename }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "{{ '0644' if item is search('\\.(service|timer)$') else '0755' }}"
+      loop:
+        - systemd/blindvault-server.service
+        - systemd/blindvault-agent.service
+        - standby/blindvault-snapshot.service
+        - standby/blindvault-snapshot.timer
+        - standby/blindvault-standby-sync.service
+        - standby/blindvault-standby-sync.timer
+        - standby/bv-import
+        - standby/bv-snapshot
+        - standby/bv-standby-sync
+
+    - name: Put the finished release in place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ staging }}", "{{ _blindvault_release }}"]
+        creates: "{{ _blindvault_release }}"

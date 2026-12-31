@@ -1,0 +1,20 @@
+---
+# Undoes apply.yml, if there was a working installation before.
+- name: Put the old files back # noqa: risky-file-permissions
+  ansible.builtin.copy:
+    content: "{{ item.content | b64decode }}"
+    dest: "{{ item.source }}" # it exists: owner and mode stay
+  loop: "{{ _blindvault_before.files }}"
+  loop_control: {label: "{{ item.source }}"}
+
+- name: Put the old links back
+  ansible.builtin.file:
+    src: "{{ item.value }}"
+    dest: "/usr/local/bin/{{ item.key }}"
+    state: link
+    force: true
+  loop: "{{ _blindvault_before.links | dict2items }}"
+  loop_control: {label: "{{ item.key }} -> {{ item.value }}"}
+
+- name: Load the old units
+  ansible.builtin.include_tasks: reload.yml

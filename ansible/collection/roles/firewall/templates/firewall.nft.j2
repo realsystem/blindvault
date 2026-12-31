@@ -1,0 +1,22 @@
+#!/usr/sbin/nft -f
+# Managed by the Ansible collection realsystem.blindvault. Changes made here are overwritten.
+# Only port {{ blindvault_firewall_port }}/tcp: nothing else is allowed or refused here. The first two lines replace this one table in one step.
+table inet blindvault
+delete table inet blindvault
+table inet blindvault {
+	set clients {
+		type ipv4_addr
+		flags interval
+		auto-merge
+{% if blindvault_firewall_allow | length > 0 %}
+		elements = { {{ blindvault_firewall_allow | map(attribute='address') | unique | sort | join(', ') }} }
+{% endif %}
+	}
+	chain input {
+		type filter hook input priority filter; policy accept;
+		tcp dport != {{ blindvault_firewall_port }} accept
+		iif lo accept
+		ip saddr @clients accept
+		drop
+	}
+}

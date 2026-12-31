@@ -1,0 +1,42 @@
+---
+- name: Validate the shared settings
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: validate
+
+- name: Check the sync settings
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: "{{ blindvault_sync_primary is match('^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.:-]*$') }}"
+      msg: "blindvault_sync_primary must be user@address of the primary, for example blindvault-sync@192.0.2.10."
+    - that: >-
+        {{ blindvault_sync_known_hosts | length > 0 and
+           blindvault_sync_known_hosts | reject('match', '^[^ \n]+ (ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+$') | length == 0 }}
+      msg: "blindvault_sync_known_hosts must list the primary's SSH host keys as `address type key`, compared on its console."
+    - that: "{{ blindvault_sync_keep_days | int > 0 and blindvault_sync_max_age_minutes | int > 5 }}"
+      msg: blindvault_sync_keep_days must be greater than 0 and blindvault_sync_max_age_minutes greater than 5.
+
+- name: Check the sync key
+  ansible.builtin.stat:
+    path: /etc/blindvault/sync.key
+    get_checksum: false
+    get_mime: false
+  register: _blindvault_sync_key
+
+- name: The sync key must be in order
+  ansible.builtin.assert:
+    that:
+      - _blindvault_sync_key.stat.exists
+      - _blindvault_sync_key.stat.pw_name | default('') == 'root'
+      - _blindvault_sync_key.stat.mode | default('') in ['0600', '0400']
+      - _blindvault_sync_key.stat.size | default(0) > 0
+    fail_msg: |-
+      /etc/blindvault/sync.key must exist, belong to root and have mode 0600. This role never makes or replaces keys. Make it once here:
+        install -d -m 0755 /etc/blindvault
+        ssh-keygen -t ed25519 -N "" -f /etc/blindvault/sync.key
+      and add /etc/blindvault/sync.key.pub to blindvault_sync_public_keys of the primary.
+    quiet: true

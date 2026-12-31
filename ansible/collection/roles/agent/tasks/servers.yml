@@ -1,0 +1,19 @@
+---
+# Asks each server, with this host's certificate, for an id that does not exist: 404 proves mutual TLS and that the host is accepted.
+- name: Ask every server
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: probe
+  vars:
+    blindvault_probes: >-
+      {%- set out = [] -%}
+      {%- for url in [blindvault_agent_server_url] + blindvault_agent_fallback_urls -%}
+      {%-   set host = url | ansible.builtin.urlsplit('hostname') -%}
+      {%-   set addr = ('[' ~ host ~ ']' if ':' in host else host) ~ ':' ~ (url | ansible.builtin.urlsplit('port') or 443) -%}
+      {%-   set path = '/v1/secrets/' ~ '0' * 64 -%}
+      {%-   set _ = out.append({'what': url ~ ' accepts this host',
+                                'args': [blindvault_ca_cert, addr, host, path, '404', blindvault_agent_cert, blindvault_agent_tls_key]}) -%}
+      {%-   set _ = out.append({'what': url ~ ' refuses a caller without a certificate',
+                                'args': [blindvault_ca_cert, addr, host, path, '403']}) if blindvault_agent_probe_anonymous | default(false) -%}
+      {%- endfor -%}
+      {{ out }}

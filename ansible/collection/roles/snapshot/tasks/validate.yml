@@ -1,0 +1,19 @@
+---
+- name: Validate the shared settings
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: validate
+
+- name: Check the snapshot settings
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: >-
+        {{ blindvault_sync_public_keys | length > 0 and
+           blindvault_sync_public_keys | reject('match', '^ssh-ed25519 [A-Za-z0-9+/]{68}( [A-Za-z0-9@._-]+)?$') | length == 0 }}
+      msg: "blindvault_sync_public_keys must list the public key of each standby (its /etc/blindvault/sync.key.pub), ssh-ed25519 only."
+    - that: "{{ blindvault_snapshot_max_age_minutes | int > 5 }}"
+      msg: blindvault_snapshot_max_age_minutes must be more than 5, the interval of the snapshots.
