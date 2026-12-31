@@ -49,4 +49,4 @@ the switch, the old binary, settings and unit come back and the run fails. Old d
   into use by the next run.
 - `/var/lib/realsystem/blindvault-<role>.json` records the version and a hash of the settings after a successful check. Nothing depends on it.
 - Each `verify` of an agent adds one or two rows to the servers' audit log (a request for an id that does not exist).
-- Tested: Debian 13 and Ubuntu 26.04 on x86-64 (`ansible/tests/run.sh`). See the note on ARM64 in [`roles/server`](roles/server).
+- Tested: Debian 13 and Ubuntu 26.04 on x86-64 (`ansible/tests/run.sh`), and Debian 13 on two virtual machines with a power-off and reboots.

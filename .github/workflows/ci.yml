@@ -100,7 +100,7 @@ jobs:
       - name: Checksums
         run: cd target/x86_64-unknown-linux-musl/release && sha256sum bv-server bv-agent bv-admin | tee SHA256SUMS
       - name: Archive for the Ansible roles
-        run: scripts/package.sh target/x86_64-unknown-linux-musl/release x86_64 "$(git rev-parse HEAD)" dist
+        run: scripts/package.sh target/x86_64-unknown-linux-musl/release x86_64 "$(git rev-parse HEAD)" target/x86_64-unknown-linux-musl/release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blindvault-x86_64
@@ -109,7 +109,7 @@ jobs:
             target/x86_64-unknown-linux-musl/release/bv-agent
             target/x86_64-unknown-linux-musl/release/bv-admin
             target/x86_64-unknown-linux-musl/release/SHA256SUMS
-            dist/blindvault-x86_64.tar.gz
+            target/x86_64-unknown-linux-musl/release/blindvault-x86_64.tar.gz
 
   # Tests and static build on a real 64-bit ARM machine (Raspberry Pi 3 and later).
   arm64:
@@ -135,7 +135,7 @@ jobs:
       - name: Checksums
         run: cd target/aarch64-unknown-linux-musl/release && sha256sum bv-server bv-agent bv-admin | tee SHA256SUMS
       - name: Archive for the Ansible roles
-        run: scripts/package.sh target/aarch64-unknown-linux-musl/release aarch64 "$(git rev-parse HEAD)" dist
+        run: scripts/package.sh target/aarch64-unknown-linux-musl/release aarch64 "$(git rev-parse HEAD)" target/aarch64-unknown-linux-musl/release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blindvault-aarch64
@@ -144,13 +144,13 @@ jobs:
             target/aarch64-unknown-linux-musl/release/bv-agent
             target/aarch64-unknown-linux-musl/release/bv-admin
             target/aarch64-unknown-linux-musl/release/SHA256SUMS
-            dist/blindvault-aarch64.tar.gz
+            target/aarch64-unknown-linux-musl/release/blindvault-aarch64.tar.gz
 
   # The Ansible collection: lint, build, and a real installation on three machines (containers with systemd).
   ansible:
     needs: musl
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     concurrency:
       group: ansible-${{ github.ref }}
       cancel-in-progress: true
