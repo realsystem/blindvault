@@ -10,12 +10,20 @@ updates:
     groups:
       rustcrypto:
         patterns: ["aead", "argon2", "chacha20poly1305", "ed25519-dalek", "x25519-dalek", "hkdf", "sha2", "ml-kem", "zeroize", "subtle"]
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
   - package-ecosystem: pip
     directory: /ansible
     schedule: { interval: weekly }
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /deploy
     schedule: { interval: weekly }
+    cooldown:
+      default-days: 7

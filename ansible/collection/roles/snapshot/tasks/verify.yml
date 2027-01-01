@@ -8,8 +8,8 @@
   changed_when: false
   failed_when: false
   until: _blindvault_snapshot.stdout_lines | length == 5
-  retries: 5
-  delay: 3
+  retries: 9        # the first snapshot after a boot comes after a minute
+  delay: 10
   check_mode: false
 
 - name: The snapshot must be fresh, whole and readable for the standby
