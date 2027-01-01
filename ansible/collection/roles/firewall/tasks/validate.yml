@@ -3,7 +3,7 @@
   vars:
     addresses: "{{ blindvault_firewall_allow | map(attribute='address') | list }}"
   ansible.builtin.assert:
-    that: "{{ item.that }}"
+    that: item.that | bool
     fail_msg: "{{ item.msg }}"
     quiet: true
   loop_control: {label: "{{ item.msg }}"}
