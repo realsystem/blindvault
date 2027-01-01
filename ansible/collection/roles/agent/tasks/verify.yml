@@ -1,0 +1,68 @@
+---
+# Read-only. Never reads a secret: only owner, mode, size and time of the files.
+- name: Look at the service
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: service
+  vars:
+    blindvault_service_unit: blindvault-agent.service
+    blindvault_service_bin: bv-agent
+
+- name: Ask every server, with and without the certificate
+  ansible.builtin.include_tasks: servers.yml
+  vars:
+    blindvault_agent_probe_anonymous: true
+
+- name: Every server must accept this host and refuse others
+  ansible.builtin.assert:
+    that: _blindvault_probe.results | selectattr('rc', 'ne', 0) | length == 0
+    fail_msg: "{{ _blindvault_probe.results | map(attribute='stdout') | select | join('; ') }}. Look at that server and its firewall."
+    quiet: true
+
+- name: Look at the rendered secrets (not at their content)
+  ansible.builtin.stat:
+    path: "/run/secrets/{{ item }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop: "{{ blindvault_agent_secrets.values() | sort }}"
+  register: _blindvault_rendered
+  until: _blindvault_rendered.stat.exists and _blindvault_rendered.stat.mtime | int >= _blindvault_service.stdout_lines[4] | int
+  retries: 15
+  delay: 3
+  failed_when: false
+
+- name: Every secret must be there, for the right readers only
+  vars:
+    started: "{{ _blindvault_service.stdout_lines[4] | int }}"
+    bad: >-
+      {%- set out = [] -%}
+      {%- for r in _blindvault_rendered.results -%}
+      {%-   if not r.stat.exists -%}
+      {%-     set _ = out.append(r.item ~ ' was not rendered: publish it for this host (bv-admin put or rewrap)') -%}
+      {%-   elif not r.stat.isreg or r.stat.pw_name != 'blindvault-agent' or r.stat.gr_name != 'blindvault-secrets'
+                 or r.stat.mode != blindvault_agent_file_mode or r.stat.size == 0 -%}
+      {%-     set _ = out.append(r.item ~ ' has the wrong owner, mode or size (' ~ r.stat.pw_name ~ ':' ~ r.stat.gr_name ~ ' ' ~ r.stat.mode ~ ')') -%}
+      {%-   elif r.stat.mtime | int < started | int -%}
+      {%-     set _ = out.append(r.item ~ ' is an old file: the agent got no valid answer since it started') -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.assert:
+    that: bad | length == 0
+    fail_msg: "{{ bad | join('; ') }}. Look at: journalctl -u blindvault-agent"
+    quiet: true
+
+- name: Look for files that no setting names
+  ansible.builtin.find:
+    paths: /run/secrets
+    hidden: false
+    get_checksum: false
+  register: _blindvault_extra
+
+- name: Name them
+  vars:
+    extra: "{{ _blindvault_extra.files | map(attribute='path') | map('basename') | difference(blindvault_agent_secrets.values()) }}"
+  when: extra | length > 0
+  ansible.builtin.debug:
+    msg: "/run/secrets also holds {{ extra | join(', ') }}, which the settings do not name. The next reboot removes them."

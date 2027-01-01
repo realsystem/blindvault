@@ -1,0 +1,104 @@
+---
+- name: Validate
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Look for nftables
+  ansible.builtin.stat:
+    path: /usr/sbin/nft
+    get_checksum: false
+  register: _blindvault_nft
+
+- name: Install nftables
+  when: not _blindvault_nft.stat.exists
+  ansible.builtin.apt:
+    name: nftables
+    update_cache: true
+    install_recommends: false
+
+- name: Settings directory
+  ansible.builtin.file:
+    path: /etc/blindvault
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the rules, if nft accepts them
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/blindvault/firewall.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ omit if ansible_check_mode and not _blindvault_nft.stat.exists else '/usr/sbin/nft -c -f %s' }}"
+
+- name: Install the unit that loads them at boot
+  ansible.builtin.template:
+    src: blindvault-firewall.service.j2
+    dest: /etc/systemd/system/blindvault-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _blindvault_fw_unit
+
+- name: Load the unit file
+  when: _blindvault_fw_unit is changed and not ansible_check_mode
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Compare with the loaded rules
+  when: not ansible_check_mode
+  ansible.builtin.command:
+    argv: [/bin/sh, -s, --, /etc/blindvault/firewall.nft]
+    stdin: "{{ lookup('ansible.builtin.file', 'compare.sh') }}"
+  register: _blindvault_fw_compare
+  changed_when: false
+  failed_when: false
+
+- name: Load the rules in one step
+  when: not ansible_check_mode and _blindvault_fw_compare.rc != 0
+  ansible.builtin.systemd_service:
+    name: blindvault-firewall.service
+    state: restarted
+
+- name: Load them at boot too
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: blindvault-firewall.service
+    enabled: true
+    state: started
+
+# Only now, with the new rules loaded and enabled, the hand-written file goes. nftables.service is not restarted: that would
+# remove all rules for a moment.
+- name: Take over from a hand-written /etc/nftables.conf
+  when: "'old-rules' in _blindvault_fw_found.stdout_lines"
+  block:
+    - name: Back it up
+      ansible.builtin.copy:
+        src: /etc/nftables.conf
+        dest: "/etc/nftables.conf.before-blindvault-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Replace it with a file that does nothing
+      ansible.builtin.copy:
+        content: |
+          #!/usr/sbin/nft -f
+          # The rules for blindvault are in /etc/blindvault/firewall.nft (blindvault-firewall.service).
+          # The earlier content of this file is in /etc/nftables.conf.before-blindvault-*.
+        dest: /etc/nftables.conf
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Remove the interim firewall files
+  when: blindvault_remove_interim_firewall | bool
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: interim
+
+- name: Verify
+  when: not ansible_check_mode
+  ansible.builtin.include_tasks: verify.yml

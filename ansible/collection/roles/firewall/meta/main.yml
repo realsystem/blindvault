@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: realsystem
+  description: Protects port 8443 on a host that has no other firewall.
+  license: Apache-2.0
+  min_ansible_version: "2.17"
+  platforms:
+    - {name: Debian, versions: [trixie]}
+    - {name: Ubuntu, versions: [all]}
+dependencies: []

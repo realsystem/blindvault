@@ -1,0 +1,31 @@
+---
+# A host without a battery clock starts with a wrong time, and certificates cannot be checked. The limit keeps a cut
+# internet connection from holding the services back for ever.
+- name: Wait for the clock at boot
+  when: blindvault_wait_for_clock | bool
+  block:
+    - name: Drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/systemd-time-wait-sync.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Limit the wait
+      ansible.builtin.copy:
+        content: |
+          # Managed by the Ansible collection realsystem.blindvault.
+          [Service]
+          TimeoutStartSec=90
+        dest: /etc/systemd/system/systemd-time-wait-sync.service.d/blindvault.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: _blindvault_clock
+
+    - name: Enable the wait (it starts with the next boot)
+      ansible.builtin.systemd_service:
+        name: systemd-time-wait-sync.service
+        enabled: true
+        daemon_reload: "{{ _blindvault_clock is changed }}"

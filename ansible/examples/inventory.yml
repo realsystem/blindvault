@@ -1,0 +1,42 @@
+---
+# Example values: replace every address, key, fingerprint and checksum.
+all:
+  children:
+    blindvault:
+      vars:
+        blindvault_version: "0123456789abcdef0123456789abcdef01234567"
+        blindvault_binary_url:
+          x86_64: https://github.com/realsystem/blindvault/releases/download/v0.1.0/blindvault-x86_64.tar.gz
+          aarch64: https://github.com/realsystem/blindvault/releases/download/v0.1.0/blindvault-aarch64.tar.gz
+        blindvault_binary_sha256: # from SHA256SUMS of that release
+          x86_64: "1111111111111111111111111111111111111111111111111111111111111111"
+          aarch64: "2222222222222222222222222222222222222222222222222222222222222222"
+        blindvault_admin_pubkeys: ["e583263f03ef1eeb7dd3f314471c061a7665da898d28f7af9799f0d4a09a0ebe"]
+        blindvault_admin_cert_fingerprints: ["abababababababababababababababababababababababababababababababab"]
+      children:
+        standby:
+          hosts:
+            vault2:
+              ansible_host: 192.0.2.12
+              blindvault_roles: [server, standby_sync]
+              blindvault_sync_primary: blindvault-sync@192.0.2.11
+              blindvault_sync_known_hosts: ["192.0.2.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfThePrimaryComparedOnItsConsole000000"]
+        primary:
+          hosts:
+            vault: # a Raspberry Pi that runs nothing else
+              ansible_host: 192.0.2.11
+              blindvault_roles: [firewall, server, snapshot]
+              blindvault_wait_for_clock: true
+              blindvault_sync_public_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPublicKeyOfTheStandbyFromItsSyncKeyPub00000000 standby"]
+              blindvault_firewall_allow:
+                - {address: 192.0.2.13, port: 8443, proto: tcp, service: blindvault}
+        agents:
+          hosts:
+            web:
+              ansible_host: 192.0.2.13
+              blindvault_roles: [agent]
+              blindvault_agent_server_url: https://192.0.2.11:8443
+              blindvault_agent_fallback_urls: ["https://192.0.2.12:8443"]
+              blindvault_agent_host_id: "5958a04b03df6351f1d8556596e8605979fd2c19f0e98bea5fa780f1eecc016f"
+              blindvault_agent_secrets:
+                "1111111111111111111111111111111111111111111111111111111111111111": db-password

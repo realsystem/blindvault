@@ -1,0 +1,6 @@
+---
+profile: production
+offline: true
+skip_list:
+  # The variables start with the name of the repository, not of the role: several roles share them.
+  - var-naming[no-role-prefix]

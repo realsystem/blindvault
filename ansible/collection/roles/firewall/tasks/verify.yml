@@ -1,0 +1,42 @@
+---
+# Read-only. Compares what the kernel has loaded with the list of clients.
+- name: Read the rules file
+  ansible.builtin.slurp:
+    src: /etc/blindvault/firewall.nft
+  register: _blindvault_fw_file
+
+- name: The file must hold the present list
+  ansible.builtin.assert:
+    that: _blindvault_fw_file.content | b64decode | trim == lookup('ansible.builtin.template', 'firewall.nft.j2') | trim
+    fail_msg: /etc/blindvault/firewall.nft does not match blindvault_firewall_allow. Run the role.
+    quiet: true
+
+- name: Compare with the loaded rules
+  ansible.builtin.command:
+    argv: [/bin/sh, -s, --, /etc/blindvault/firewall.nft]
+    stdin: "{{ lookup('ansible.builtin.file', 'compare.sh') }}"
+  register: _blindvault_fw_compare
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The rules must be loaded
+  ansible.builtin.assert:
+    that: _blindvault_fw_compare.rc == 0
+    fail_msg: >-
+      Port {{ blindvault_firewall_port }} is not protected as configured: {{ _blindvault_fw_compare.stdout }}{{ _blindvault_fw_compare.stderr }}.
+      Look at: journalctl -u blindvault-firewall
+    quiet: true
+
+- name: Will they be loaded after a reboot # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-enabled blindvault-firewall.service
+  register: _blindvault_fw_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: They must be loaded after a reboot
+  ansible.builtin.assert:
+    that: _blindvault_fw_enabled.stdout == 'enabled'
+    fail_msg: blindvault-firewall.service is not enabled, so port {{ blindvault_firewall_port }} would be open after a reboot.
+    quiet: true

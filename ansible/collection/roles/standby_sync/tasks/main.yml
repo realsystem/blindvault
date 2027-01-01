@@ -1,0 +1,98 @@
+---
+- name: Validate
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the release next to the running one
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: install
+
+- name: Look for an earlier copy of the primary's database
+  ansible.builtin.find:
+    paths: /var/backups/blindvault
+    patterns: "blindvault-*.db"
+  register: _blindvault_copies
+
+- name: Render the settings
+  ansible.builtin.set_fact:
+    _blindvault_settings: "PRIMARY={{ blindvault_sync_primary }}\nKEEP_DAYS={{ blindvault_sync_keep_days | int }}\n"
+
+- name: Switch, check, and go back if it does not work
+  vars:
+    blindvault_apply_links: [bv-import, bv-snapshot, bv-standby-sync]
+    blindvault_apply_units: [blindvault-standby-sync.service, blindvault-standby-sync.timer]
+    blindvault_apply_files:
+      - {dest: /etc/blindvault/standby.env, content: "{{ _blindvault_settings }}"}
+      - {dest: /etc/blindvault/sync.known_hosts, content: "{{ blindvault_sync_known_hosts | join('\n') }}\n"}
+      - {dest: /etc/systemd/system/blindvault-standby-sync.service, release: blindvault-standby-sync.service}
+      - {dest: /etc/systemd/system/blindvault-standby-sync.timer, release: blindvault-standby-sync.timer}
+  block:
+    - name: Switch to the release and the settings
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: apply
+
+    - name: Remove the interim firewall files
+      when: blindvault_remove_interim_firewall | bool
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: interim
+
+    - name: Start the timer
+      when: not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: blindvault-standby-sync.timer
+        enabled: true
+        state: started
+
+    # On the very first installation the primary may not exist yet. The timer goes on trying, and verify.yml reports it.
+    - name: Copy from the primary now, if something changed or there is no copy yet
+      when: not ansible_check_mode and (_blindvault_switched or _blindvault_copies.matched == 0)
+      ansible.builtin.systemd_service:
+        name: blindvault-standby-sync.service
+        state: restarted
+      register: _blindvault_first_sync
+      failed_when: _blindvault_first_sync is failed and _blindvault_copies.matched > 0
+
+    - name: Is the primary still missing
+      ansible.builtin.set_fact:
+        _blindvault_sync_waiting: "{{ _blindvault_copies.matched == 0 and _blindvault_first_sync.msg | default('') | length > 0 }}"
+
+    - name: Say that the primary does not answer yet
+      when: _blindvault_sync_waiting
+      ansible.builtin.debug:
+        msg: >-
+          The primary {{ blindvault_sync_primary }} gave no snapshot yet. That is normal while it is not installed; the timer tries again
+          every 5 minutes. Run the checks (tasks_from: verify) after the primary is up.
+
+    - name: Verify
+      when: not ansible_check_mode and not _blindvault_sync_waiting
+      ansible.builtin.include_tasks: verify.yml
+  rescue:
+    - name: Remember the reason
+      ansible.builtin.set_fact:
+        _blindvault_reason: "{{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('unknown')) }}"
+
+    - name: Go back
+      when: _blindvault_before.links | default({}) | length > 0 and not ansible_check_mode
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: rollback
+
+    - name: Report
+      ansible.builtin.fail:
+        msg: >-
+          The copy from the primary failed its checks: {{ _blindvault_reason }}
+          {{ 'The previous scripts, units and settings are back.' if _blindvault_before.links | default({}) | length > 0
+             else 'There was no earlier version to go back to.' if 'links' in _blindvault_before else 'Nothing had been switched yet.' }}
+          Look at: journalctl -u blindvault-standby-sync
+
+- name: Record the result
+  when: not ansible_check_mode and not _blindvault_sync_waiting
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: state
+  vars:
+    blindvault_state:
+      name: standby_sync
+      settings: "{{ [_blindvault_settings, blindvault_sync_known_hosts] }}"

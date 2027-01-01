@@ -1,0 +1,44 @@
+---
+# Read-only. Does the service run the wanted binary, show its certificate, answer, and refuse callers without a certificate?
+- name: Look at the service
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: service
+  vars:
+    blindvault_service_unit: blindvault-server.service
+    blindvault_service_bin: bv-server
+
+- name: Ask the server from this host
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: probe
+  vars:
+    listen_host: "{{ blindvault_server_listen | regex_replace(':[0-9]+$', '') }}"
+    addr: "{{ {'0.0.0.0': '127.0.0.1', '[::]': '[::1]'}[listen_host] | default(listen_host) }}:{{ blindvault_server_listen | regex_replace('^.*:', '') }}"
+    blindvault_probes:
+      - {what: the server answers, args: ["{{ blindvault_ca_cert }}", "{{ addr }}", "-", /healthz, "200"]}
+      - {what: a caller without a certificate is refused, args: ["{{ blindvault_ca_cert }}", "{{ addr }}", "-", "/v1/secrets/{{ '0' * 64 }}", "403"]}
+
+- name: The answers must be right
+  ansible.builtin.assert:
+    that: _blindvault_probe.results | selectattr('rc', 'ne', 0) | length == 0
+    fail_msg: "{{ _blindvault_probe.results | map(attribute='stdout') | select | join('; ') }}. Look at: journalctl -u blindvault-server"
+    quiet: true
+
+- name: Compare the certificate in use with the file
+  ansible.builtin.command:
+    argv: [/bin/sh, -s, --, "{{ addr }}", "{{ blindvault_server_cert }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'served-cert.sh') }}"
+  vars:
+    listen_host: "{{ blindvault_server_listen | regex_replace(':[0-9]+$', '') }}"
+    addr: "{{ {'0.0.0.0': '127.0.0.1', '[::]': '[::1]'}[listen_host] | default(listen_host) }}:{{ blindvault_server_listen | regex_replace('^.*:', '') }}"
+  register: _blindvault_served
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The server must use the certificate in the file
+  ansible.builtin.assert:
+    that: _blindvault_served.rc == 0
+    fail_msg: "{{ _blindvault_served.stdout }}. Restart blindvault-server or run the role."
+    quiet: true

@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: realsystem
+  description: Installs, upgrades and checks a blindvault server.
+  license: Apache-2.0
+  min_ansible_version: "2.17"
+  platforms:
+    - {name: Debian, versions: [trixie]}
+    - {name: Ubuntu, versions: [all]}
+dependencies:
+  - role: realsystem.blindvault.common

@@ -1,0 +1,57 @@
+---
+- name: Validate the shared settings
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: validate
+
+- name: Check the agent settings
+  ansible.builtin.assert:
+    that: "{{ item.that }}"
+    fail_msg: "{{ item.msg }}"
+    quiet: true
+  loop_control: {label: "{{ item.msg }}"}
+  loop:
+    - that: >-
+        {{ ([blindvault_agent_server_url] + blindvault_agent_fallback_urls)
+           | reject('match', '^https://([A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]+)?/?$') | length == 0 }}
+      msg: blindvault_agent_server_url and blindvault_agent_fallback_urls must look like https://vault.example:8443.
+    - that: "{{ blindvault_agent_host_id is match('^[0-9a-f]{64}$') }}"
+      msg: blindvault_agent_host_id must be the id printed by `bv-admin host-keygen`, 64 lower-case hex digits.
+    - that: "{{ blindvault_admin_pubkeys | length > 0 and blindvault_admin_pubkeys | reject('match', '^[0-9a-f]{64}$') | length == 0 }}"
+      msg: blindvault_admin_pubkeys must list the Ed25519 public keys printed by `bv-admin init-admin`, 64 lower-case hex digits.
+    - that: >-
+        {{ blindvault_agent_secrets | length > 0 and
+           blindvault_agent_secrets.keys() | reject('match', '^[0-9a-f]{64}$') | length == 0 }}
+      msg: "blindvault_agent_secrets must map at least one secret id (64 lower-case hex digits, `bv-admin secret-id`) to a file name."
+    - that: >-
+        {{ blindvault_agent_secrets.values() | reject('match', '^[A-Za-z0-9_-][A-Za-z0-9._-]*$') | length == 0 and
+           blindvault_agent_secrets.values() | unique | length == blindvault_agent_secrets | length }}
+      msg: The file names in blindvault_agent_secrets must be plain, without a leading dot, and different from each other.
+    - that: "{{ blindvault_agent_dummy_secret_id is match('^([0-9a-f]{64})?$') and blindvault_agent_dummy_secret_id not in blindvault_agent_secrets }}"
+      msg: blindvault_agent_dummy_secret_id must be empty or a secret id that is not in blindvault_agent_secrets.
+    - that: >-
+        {{ blindvault_agent_poll_interval_secs | int > 0 and blindvault_agent_backoff_base_secs | int > 0
+           and blindvault_agent_backoff_max_secs | int >= blindvault_agent_backoff_base_secs | int }}
+      msg: The poll interval and backoff must be greater than 0, and the maximum backoff not below the base.
+
+- name: Check the keys and certificates
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: files
+  vars:
+    blindvault_files:
+      role: agent
+      owner: blindvault-agent
+      cert: "{{ blindvault_agent_cert }}"
+      key: "{{ blindvault_agent_tls_key }}"
+      bundle: "{{ blindvault_agent_host_key }}"
+      host_id: "{{ blindvault_agent_host_id }}"
+      help: |-
+        Enrol this host by hand: `bv-admin host-keygen` makes the key bundle and prints the host id, scripts/dev-pki.sh client ... HOST-ID
+        makes the certificate. Copy them here, then:
+          groupadd --system blindvault-secrets
+          useradd --system --no-create-home --shell /usr/sbin/nologin -g blindvault-secrets blindvault-agent
+          install -d -m 0755 /etc/blindvault
+          install -m 0600 -o blindvault-agent host.key {{ blindvault_agent_host_key }}
+          install -m 0600 -o blindvault-agent host.tls.key {{ blindvault_agent_tls_key }}
+          install -m 0644 host.pem {{ blindvault_agent_cert }}; install -m 0644 ca.pem {{ blindvault_ca_cert }}

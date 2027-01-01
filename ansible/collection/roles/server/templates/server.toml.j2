@@ -1,0 +1,10 @@
+# Managed by the Ansible collection realsystem.blindvault. Changes made here are overwritten.
+listen = {{ blindvault_server_listen | to_json }}
+db_path = "/var/lib/blindvault/blindvault.db"
+tls_cert = {{ blindvault_server_cert | to_json }}
+tls_key = {{ blindvault_server_key | to_json }}
+client_ca = {{ blindvault_ca_cert | to_json }}
+admin_cert_fingerprints = {{ blindvault_admin_cert_fingerprints | to_json }}
+admin_ed25519_pubkeys = {{ blindvault_admin_pubkeys | to_json }}
+revoke_max_skew_secs = {{ blindvault_server_revoke_max_skew_secs | int }}
+max_connections = {{ blindvault_server_max_connections | int }}

@@ -1,0 +1,5 @@
+---
+# The settings shared by all roles are in ../../common/defaults/main.yml.
+blindvault_sync_keep_days: 30
+blindvault_sync_max_age_minutes: 15
+blindvault_remove_interim_firewall: false

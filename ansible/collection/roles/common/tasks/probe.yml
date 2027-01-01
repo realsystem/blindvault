@@ -1,0 +1,15 @@
+---
+# blindvault_probes: [{args: [ca, host:port, name, path, expected status, cert, key], what}]
+- name: Ask the server
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', '-s', '--'] + item.args }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'probe.sh') }}"
+  loop: "{{ blindvault_probes }}"
+  loop_control: {label: "{{ item.what }}"}
+  register: _blindvault_probe
+  until: _blindvault_probe.rc == 0
+  retries: "{{ blindvault_probe_retries | default(10) }}"
+  delay: 3
+  changed_when: false
+  failed_when: false
+  check_mode: false

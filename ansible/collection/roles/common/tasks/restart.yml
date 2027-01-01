@@ -1,0 +1,22 @@
+---
+# Restarts blindvault_restart_unit only if it is down or older than one of blindvault_restart_files.
+- name: Must the service be restarted
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', '-s', '--', blindvault_restart_unit] + blindvault_restart_files }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'restart-needed.sh') }}"
+  register: _blindvault_restart
+  changed_when: false
+  failed_when: _blindvault_restart.rc != 0 and not ansible_check_mode
+  check_mode: false
+
+- name: Say why
+  when: _blindvault_restart.stdout | length > 0
+  ansible.builtin.debug:
+    msg: "{{ 'Would restart' if ansible_check_mode else 'Restarting' }}: {{ _blindvault_restart.stdout }}"
+
+- name: Start the service with the present files
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: "{{ blindvault_restart_unit }}"
+    enabled: true
+    state: "{{ 'restarted' if _blindvault_restart.stdout | length > 0 else 'started' }}"

@@ -1,0 +1,26 @@
+---
+argument_specs:
+  main:
+    short_description: Firewall for port 8443, install, upgrade and check
+    options: &options
+      blindvault_firewall_allow:
+        description: Who may reach the port. An empty list closes it for everybody. Other keys in an entry are ignored.
+        type: list
+        elements: dict
+        required: true
+      blindvault_firewall_port:
+        description: The one port this role controls.
+        type: int
+        default: 8443
+      blindvault_remove_interim_firewall:
+        description: >-
+          Remove the files of the hand-made stop-gap (/usr/local/sbin/blindvault-firewall and its drop-in), with a
+          backup in /var/backups. Loaded rules stay. Set it only if this host has another firewall owner for port 8443.
+        type: bool
+        default: false
+  validate:
+    short_description: Firewall for port 8443, check the settings and the host, change nothing
+    options: *options
+  verify:
+    short_description: Firewall for port 8443, check the running service, change nothing
+    options: *options

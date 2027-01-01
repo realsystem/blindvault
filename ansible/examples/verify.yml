@@ -1,0 +1,11 @@
+---
+# Checks only, changes nothing.
+- name: Check every service
+  hosts: blindvault
+  become: true
+  tasks:
+    - name: Verify
+      ansible.builtin.include_role:
+        name: "realsystem.blindvault.{{ item }}"
+        tasks_from: verify
+      loop: "{{ blindvault_roles }}"

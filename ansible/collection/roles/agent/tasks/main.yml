@@ -1,0 +1,135 @@
+---
+- name: Validate
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the release next to the running one
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: install
+
+- name: Group that may read the secrets
+  ansible.builtin.group:
+    name: blindvault-secrets
+    system: true
+
+- name: Service account
+  ansible.builtin.user:
+    name: blindvault-agent
+    group: blindvault-secrets
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Settings directory
+  ansible.builtin.file:
+    path: /etc/blindvault
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Wait for the clock at boot
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: clock
+
+- name: Ask every server before anything changes
+  ansible.builtin.include_tasks: servers.yml
+  vars:
+    blindvault_probe_retries: 1
+
+- name: One server must accept this host
+  ansible.builtin.assert:
+    that: _blindvault_probe.results | selectattr('rc', 'eq', 0) | length > 0
+    fail_msg: >-
+      No blindvault server accepts this host, so nothing was changed: {{ _blindvault_probe.results | map(attribute='stdout') | join('; ') }}.
+      403 means that the certificate is revoked. Otherwise check the server, its firewall and the name in its certificate.
+    quiet: true
+
+- name: Render the settings
+  ansible.builtin.set_fact:
+    _blindvault_settings: "{{ lookup('ansible.builtin.template', 'agent.toml.j2') }}"
+
+- name: Switch, check, and go back if it does not work
+  vars:
+    blindvault_apply_links: [bv-agent]
+    blindvault_apply_units: [blindvault-agent.service]
+    blindvault_apply_files:
+      - {dest: /etc/blindvault/agent.toml, content: "{{ _blindvault_settings }}"}
+      - {dest: /etc/systemd/system/blindvault-agent.service, release: blindvault-agent.service}
+    blindvault_restart_unit: blindvault-agent.service
+    blindvault_restart_files:
+      - /usr/local/bin/bv-agent
+      - /etc/blindvault/agent.toml
+      - /etc/systemd/system/blindvault-agent.service
+      - "{{ blindvault_ca_cert }}"
+      - "{{ blindvault_agent_cert }}"
+      - "{{ blindvault_agent_tls_key }}"
+      - "{{ blindvault_agent_host_key }}"
+  block:
+    - name: Switch to the release and the settings
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: apply
+
+    - name: Restart if something changed
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: restart
+
+    # The agent asks every few minutes. A secret that was published after its last request would look missing until then.
+    - name: Look for secrets that are not rendered yet
+      ansible.builtin.stat:
+        path: "/run/secrets/{{ item }}"
+        get_checksum: false
+        get_mime: false
+      loop: "{{ blindvault_agent_secrets.values() | sort }}"
+      register: _blindvault_present
+
+    - name: Let the agent ask again now
+      when:
+        - not ansible_check_mode
+        - _blindvault_restart.stdout | length == 0
+        - _blindvault_present.results | rejectattr('stat.exists') | length > 0
+      ansible.builtin.systemd_service:
+        name: blindvault-agent.service
+        state: restarted
+
+    - name: Verify
+      when: not ansible_check_mode
+      ansible.builtin.include_tasks: verify.yml
+  rescue:
+    - name: Remember the reason
+      ansible.builtin.set_fact:
+        _blindvault_reason: "{{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('unknown')) }}"
+
+    - name: Go back
+      when: _blindvault_before.links | default({}) | length > 0 and not ansible_check_mode
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: rollback
+
+    - name: Start the old version
+      when: _blindvault_before.links | default({}) | length > 0 and not ansible_check_mode
+      ansible.builtin.include_role:
+        name: realsystem.blindvault.common
+        tasks_from: restart
+
+    - name: Report
+      ansible.builtin.fail:
+        msg: >-
+          The blindvault agent failed its checks: {{ _blindvault_reason }}
+          {{ 'The previous binary, settings and unit are back.' if _blindvault_before.links | default({}) | length > 0
+             else 'There was no earlier version to go back to.' if 'links' in _blindvault_before else 'Nothing had been switched yet.' }}
+          Secrets that were already rendered stay in place.
+          Look at: journalctl -u blindvault-agent
+
+- name: Record the result
+  when: not ansible_check_mode
+  ansible.builtin.include_role:
+    name: realsystem.blindvault.common
+    tasks_from: state
+  vars:
+    blindvault_state:
+      name: agent
+      settings: "{{ _blindvault_settings }}"

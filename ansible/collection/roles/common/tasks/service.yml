@@ -1,0 +1,29 @@
+---
+# Waits until blindvault_service_unit runs, then checks that it is the wanted file: blindvault_service_bin.
+- name: Look at the service
+  ansible.builtin.command:
+    argv: [/bin/sh, -s, --, "{{ blindvault_service_unit }}", "/usr/local/bin/{{ blindvault_service_bin }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'service.sh') }}"
+  register: _blindvault_service
+  changed_when: false
+  failed_when: false
+  until: _blindvault_service.stdout_lines[0] | default('') == 'active'
+  retries: 5
+  delay: 2
+  check_mode: false
+
+- name: The service must run the wanted version
+  vars:
+    lines: "{{ _blindvault_service.stdout_lines }}"
+    wanted: "{{ blindvault_install_dir }}/{{ blindvault_version }}/{{ blindvault_service_bin }}"
+  ansible.builtin.assert:
+    that:
+      - lines | length == 5
+      - lines[0] == 'active'
+      - lines[1] == 'enabled'
+      - lines[2] == lines[3]
+      - lines[3] == wanted or not blindvault_version is match('^[0-9a-f]{40}$')
+    fail_msg: >-
+      {{ blindvault_service_unit }} must be active, enabled and run {{ wanted }}. Found: {{ lines | join(', ') }}.
+      Look at: journalctl -u {{ blindvault_service_unit }}
+    quiet: true

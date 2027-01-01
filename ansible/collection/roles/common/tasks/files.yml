@@ -1,0 +1,54 @@
+---
+# Keys and certificates of one service (read-only): blindvault_files = {role, owner, cert, key, bundle, host_id, src: {ca, cert, key}, help}
+- name: Look for the key and certificate files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop: "{{ [blindvault_ca_cert, blindvault_files.cert, blindvault_files.key] }}"
+  register: _blindvault_file_stats
+
+- name: Decide where the files come from
+  vars:
+    there: "{{ _blindvault_file_stats.results | map(attribute='stat.exists') | list }}"
+    src: "{{ blindvault_files.src | default({'ca': '', 'cert': '', 'key': ''}) }}"
+  ansible.builtin.set_fact:
+    # Only a host that has neither certificate nor key may receive them from the controller, once.
+    _blindvault_enrol: >-
+      {{ not there[1] and not there[2] and src.cert | length > 0 and src.key | length > 0 and (there[0] or src.ca | length > 0) }}
+
+- name: Check the files on this host
+  when: not _blindvault_enrol
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', '-s', '--', f.role, blindvault_cert_min_days | string, f.owner, blindvault_ca_cert, f.cert, f.key]
+      + ([f.bundle, f.host_id] if f.bundle is defined else []) }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'check-files.sh') }}"
+  vars: {f: "{{ blindvault_files }}"}
+  register: _blindvault_files_here
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check the files on the controller before their one-time installation
+  when: _blindvault_enrol
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv: ['/bin/sh', '-s', '--', "{{ f.role }}", "{{ blindvault_cert_min_days | string }}", '-', "{{ f.src.ca or f.src.cert }}", "{{ f.src.cert }}", "{{ f.src.key }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'check-files.sh') }}"
+  vars: {f: "{{ blindvault_files }}"}
+  register: _blindvault_files_controller
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Keys and certificates must be in order
+  vars:
+    result: "{{ _blindvault_files_controller if _blindvault_enrol else _blindvault_files_here }}"
+  ansible.builtin.assert:
+    that: result.rc == 0
+    fail_msg: |-
+      The keys and certificates of the blindvault {{ blindvault_files.role }} {{ 'on the controller' if _blindvault_enrol else 'on this host' }} are not ready:
+      {{ result.stdout }}{{ result.stderr | default('') }}
+      This role never makes, replaces or moves keys. {{ blindvault_files.help }}
+    quiet: true

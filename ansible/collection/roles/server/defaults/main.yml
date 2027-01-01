@@ -1,0 +1,11 @@
+---
+# The settings shared by all roles are in ../../common/defaults/main.yml.
+blindvault_server_listen: 0.0.0.0:8443
+blindvault_server_cert: /etc/blindvault/server.pem
+blindvault_server_key: /etc/blindvault/server.key
+blindvault_server_revoke_max_skew_secs: 300
+blindvault_server_max_connections: 256
+blindvault_server_ca_src: ""
+blindvault_server_cert_src: ""
+blindvault_server_key_src: ""
+blindvault_server_snapshot_keep: 3

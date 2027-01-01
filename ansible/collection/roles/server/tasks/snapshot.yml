@@ -1,0 +1,58 @@
+---
+# A copy of the database before another binary opens it. Made as the owner of the database, never as root.
+- name: Which binary is in use
+  ansible.builtin.stat:
+    path: /usr/local/bin/bv-server
+  register: _blindvault_in_use
+
+- name: Is there a database
+  ansible.builtin.stat:
+    path: /var/lib/blindvault/blindvault.db
+    get_checksum: false
+  register: _blindvault_db
+
+- name: Forget the copy of an earlier run
+  ansible.builtin.set_fact:
+    _blindvault_db_copy: ""
+
+- name: Copy the database
+  when:
+    - not ansible_check_mode
+    - _blindvault_db.stat.exists
+    - _blindvault_in_use.stat.lnk_target | default('') != _blindvault_release ~ '/bv-server'
+  block:
+    - name: Directory for the copies
+      ansible.builtin.file:
+        path: /var/backups/blindvault-upgrade
+        state: directory
+        owner: blindvault
+        group: blindvault
+        mode: "0700"
+
+    - name: Name the copy
+      ansible.builtin.set_fact:
+        _blindvault_db_copy: "/var/backups/blindvault-upgrade/{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-before-{{ _blindvault_commit[:12] }}.db"
+
+    - name: Copy the database
+      ansible.builtin.command:
+        argv: [runuser, -u, blindvault, --, "{{ _blindvault_release }}/bv-snapshot", /var/lib/blindvault/blindvault.db, "{{ _blindvault_db_copy }}"]
+        creates: "{{ _blindvault_db_copy }}"
+
+    - name: Check the copy
+      ansible.builtin.command:
+        argv: [runuser, -u, blindvault, --, sqlite3, -readonly, "{{ _blindvault_db_copy }}", PRAGMA integrity_check]
+      register: _blindvault_integrity
+      changed_when: false
+      failed_when: _blindvault_integrity.stdout | trim != 'ok'
+
+    - name: Find old copies
+      ansible.builtin.find:
+        paths: /var/backups/blindvault-upgrade
+        patterns: "*-before-*.db"
+      register: _blindvault_copies
+
+    - name: Keep only the newest copies
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ (_blindvault_copies.files | map(attribute='path') | sort)[: -(blindvault_server_snapshot_keep | int)] }}"
