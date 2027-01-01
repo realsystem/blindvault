@@ -30,7 +30,7 @@ libc = "=0.2.192"
 ml-kem = { version = "=0.3.8", features = ["getrandom", "zeroize"] }
 nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
-rpassword = "=7.5.5"
+rpassword = "=8.0.0"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std"] }
 rustls-pki-types = "=1.16.0"
